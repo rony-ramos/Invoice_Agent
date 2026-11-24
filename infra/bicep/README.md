@@ -3,10 +3,11 @@
 Plantillas [Bicep](https://learn.microsoft.com/azure/azure-resource-manager/bicep/)
 de la plataforma de datos de Invoice Agent en Azure.
 
-> **Estado: preparado, NO desplegado.** Las plantillas compilan, pasan el linter
-> y su *what-if* (solo lectura) es correcto, pero no se ha creado ningún recurso,
-> rol ni secreto, ni se ha registrado ningún Resource Provider. El despliegue
-> corresponde al Prompt 04 y requiere aprobación explícita.
+> **Estado: desplegado en `dev` (etapas 1 a 3 en `rg-invoice-agent-dev`).** Las
+> plantillas compilan, pasan el linter y su *what-if* (solo lectura) es correcto.
+> Sin aplicar y con aprobación explícita pendiente: el candado `CanNotDelete`,
+> el presupuesto (`deployBudget`) y los secretos con sus roles
+> (`assignSecretRoles`). Los comandos de abajo son la referencia del despliegue ya realizado.
 > Diseño y decisiones: [docs/architecture/azure-data-platform.md](../../docs/architecture/azure-data-platform.md).
 
 ## Estructura
@@ -106,7 +107,7 @@ Límites del *what-if*: no valida cuotas, disponibilidad de nombres, registro de
 la imagen ni de los secretos, ni si la región admite perfiles de carga de trabajo. Esos puntos se comprueban en la
 fase de despliegue.
 
-## Despliegue (propuesto; NO ejecutar sin aprobación — Prompt 04)
+## Despliegue (referencia; cada paso requiere aprobación explícita)
 
 1. **Registrar Resource Providers** (hoy aparecen sin registrar: `Microsoft.KeyVault`, `Microsoft.Network`,
    `Microsoft.ContainerRegistry`, `Microsoft.OperationalInsights`, `Microsoft.Insights` y `Microsoft.App`):

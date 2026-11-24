@@ -24,6 +24,15 @@
 # Mientras sigan en `pending_verification`, el pipeline solo permite el modo
 # `plan` (metadatos y estimacion de tamano) y rechaza `ingest`.
 #
+# Estado de la ingesta (corrida del 2026-11-24, Container Apps Job en `rg-invoice-agent-dev`):
+#   DS-03, DS-04 y DS-06 importados como bytes originales en el contenedor `raw`
+#   (`ingestion.status: imported`, cantidades en `ingestion.quantities`). DS-02 sigue
+#   `blocked`. Importar NO equivale a verificar: idioma, origen de la escritura,
+#   anotaciones, calidad y PII siguen `pending_verification` hasta una revision humana.
+#   `hashes.manifest_sha256` es el SHA-256 del manifiesto tal como se guardo; lo informo
+#   el log del job (el firewall del Storage impide leer el blob desde el equipo). Los
+#   SHA-256 de cada archivo estan dentro del manifiesto. Las URI no llevan SAS.
+#
 # Los IDs conservan la numeracion acordada para el proyecto; los numeros
 # ausentes no forman parte de este catalogo.
 # =============================================================================
@@ -119,16 +128,34 @@ datasets:
       document_formats: {pdf: 113, jpeg: 53, png: 15}
       answer_keys: un JSON por documento en corpus/v1/answers
     hashes:
-      status: not_computed
+      # SHA-256 del manifiesto de procedencia tal como se guardo (los SHA-256 por archivo viven dentro
+      # del manifiesto). Se informo en el log del job porque el firewall impide leer el blob desde el equipo.
+      status: manifest_sha256_reported_by_job
+      manifest_sha256: 43e4e7bed03a8394c32d45bc979a7808053a56c454a73bbd6b7d3a018386cfd9
+      manifest_size_bytes: 178710
+      manifest_uri: https://stinvoiceagentdevtdgb54.blob.core.windows.net/raw/DS-03/446bab08662790cb39457792243bff5704373b95/_provenance/caj-invoice-agent-ingest-dev-0ykrydg.manifest.json
     limitations:
       - Idioma, cantidad de muestras, esquema de anotaciones y presencia de PII sin verificar por revision humana.
       - La ficha declara un corpus sintetico en ingles (181 documentos); no se verifico que incluya facturas en espanol.
-      - El repositorio contiene 13 archivos .py (verificado en el listado); el pipeline no los ingiere ni los ejecuta (trust_remote_code=False).
+      - El repositorio contiene 13 archivos .py; el pipeline los omitio (executable_code_not_ingested) y no los ejecuta (trust_remote_code=False).
       - Benchmark publicado por el propio proveedor del producto evaluado (no independiente) - mantenerlo fuera de entrenamiento y ajuste fino (contenedor `benchmark` reservado a la fase de evaluacion).
+      - 304 de los 372 archivos importados no tenian SHA-256 en el listado del Hub (no son LFS); su integridad se respalda solo con el hash calculado localmente por el pipeline, sin contraste con la fuente.
+      - Solo se guardaron los bytes originales; no hay conteo de muestras, particiones ni validacion de anotaciones (no existe adaptador de anotaciones todavia).
     ingestion:
-      status: not_imported
+      status: imported
       pinned: true
+      imported_utc: "2026-11-24"
+      run_id: caj-invoice-agent-ingest-dev-0ykrydg
+      outcome: succeeded
+      quantities:
+        files_total: 385
+        files_stored: 372
+        bytes_stored: 37260948
+        files_skipped: 13
+        skipped_by_reason: {executable_code_not_ingested: 13}
+        duplicates: 0
       storage_target: azure (rg-invoice-agent-dev, contenedor `raw`)
+      original_prefix: https://stinvoiceagentdevtdgb54.blob.core.windows.net/raw/DS-03/446bab08662790cb39457792243bff5704373b95/original/
     verification:
       status: partially_verified
       notes: >-
@@ -194,17 +221,34 @@ datasets:
       spanish_named_shards: {train: 2, dev: 0, test: 0}
       split_directories: [train, dev, test]
     hashes:
-      status: not_computed
+      status: manifest_sha256_reported_by_job
+      manifest_sha256: 48aeebcbfe7da6c15dfb0241b25d04cc03c9e71c5086d0a30b3dfc55a432452b
+      manifest_size_bytes: 79785
+      manifest_uri: https://stinvoiceagentdevtdgb54.blob.core.windows.net/raw/DS-04/a23ea5136db7512c1d9ef08698aac8335c3e3be0/_provenance/caj-invoice-agent-ingest-dev-1yslafd.manifest.json
     limitations:
       - Idiomas, cantidad de muestras y nivel de transcripcion sin verificar por revision humana.
+      - Se importaron 4 de 213 archivos (581106655 bytes), a saber la ficha, `.gitattributes` y los 2 shards `L<spa>` de `data/train`. Los otros 209 quedaron `skipped` por `excluded_by_filter`; no se descargaron.
+      - Los 2 shards tenian SHA-256 LFS en el listado y la ingesta lo verifico antes de confirmar el blob; la ficha y `.gitattributes` no lo tenian y solo cuentan con el hash calculado localmente.
+      - No hay conteo de filas ni de muestras en espanol, porque los parquet se guardaron como bytes originales sin leerlos ni decodificarlos.
       - La clasificacion de idioma del pipeline es heuristica y no certifica el idioma; el filtrado a espanol genera un indice derivado y requiere revision humana.
       - Los identificadores de escritor pueden no existir o no ser fiables; sin ellos el riesgo de fuga entre particiones es `unknown`.
       - El filtro por nombre solo encuentra 2 shards `L<spa>`, ambos en `data/train`; no hay shards `L<spa>` en `data/dev` ni `data/test`. La ficha declara filas en espanol en validacion (149) y test (152), que podrian estar en shards de otros idiomas y quedan fuera del filtro - sin verificar.
       - Es un corpus de manuscritos modernos y contemporaneos para HTR, no de facturas comerciales; no presentarlo como corpus de facturas.
     ingestion:
-      status: not_imported
+      status: imported
       pinned: true
+      imported_utc: "2026-11-24"
+      run_id: caj-invoice-agent-ingest-dev-1yslafd
+      outcome: succeeded
+      quantities:
+        files_total: 213
+        files_stored: 4
+        bytes_stored: 581106655
+        files_skipped: 209
+        skipped_by_reason: {excluded_by_filter: 209}
+        duplicates: 0
       storage_target: azure (rg-invoice-agent-dev, contenedor `raw`)
+      original_prefix: https://stinvoiceagentdevtdgb54.blob.core.windows.net/raw/DS-04/a23ea5136db7512c1d9ef08698aac8335c3e3be0/original/
     verification:
       status: partially_verified
       notes: >-
@@ -258,17 +302,33 @@ datasets:
       languages: ["en", "pt", "fr", "nl", "de", "es", "da", "sv", "no", "id", "it", "ro", "fi", "tl", "ms"]
       splits: [train, validation, test]
     hashes:
-      status: not_computed
+      status: manifest_sha256_reported_by_job
+      manifest_sha256: 516c50d52b154c0821ab2eb0538c407e4d2e2f73ee7a48d893bc12451eb7eb20
+      manifest_size_bytes: 26226
+      manifest_uri: https://stinvoiceagentdevtdgb54.blob.core.windows.net/raw/DS-06/8b5027ab2dc6cc944e0ce7fe37997ce046121e66/_provenance/caj-invoice-agent-ingest-dev-4gkjb9v.manifest.json
     limitations:
       - Idiomas efectivos, metodo de generacion y cantidad de muestras sin verificar por revision humana (las cifras de la ficha son declaradas).
       - Escritura sintetica - no mezclarla con escritura humana en conjuntos de evaluacion.
       - La clasificacion de idioma del pipeline es heuristica y no certifica el idioma; el filtrado a espanol requiere revision humana.
-      - Los datos estan en formato Arrow de Hugging Face; el pipeline los guarda como bytes originales (sin decodificar) y no filtra por idioma antes de ingerirlos (se descarga todo el repositorio).
-      - Los textos fuente tienen licencias propias (CC BY-SA 3.0 y CC BY 2.0 segun la ficha): requiere revision humana.
+      - Los datos estan en formato Arrow de Hugging Face; el pipeline los guardo como bytes originales (sin decodificar) y no filtro por idioma. Se importaron los 48 archivos del repositorio sin leer su contenido, asi que no hay conteo de imagenes, filas ni particiones verificado.
+      - 9 de los 48 archivos no tenian SHA-256 en el listado del Hub; su integridad se respalda solo con el hash calculado localmente por el pipeline. Los demas se verificaron contra el SHA-256 de la fuente antes de confirmar el blob.
+      - Los textos fuente tienen licencias propias (CC BY-SA 3.0 y CC BY 2.0 segun la ficha) y requieren revision humana.
+      - El manifiesto de la ejecucion caj-invoice-agent-ingest-dev-4gkjb9v se genero con una version previa de este catalogo, donde la limitacion sobre las licencias de los textos fuente estaba mal escrita en YAML (un `:` la convertia en un objeto). Es probable que ese elemento de `limitations` en el manifiesto guardado no cumpla el esquema (no es una cadena); no se pudo leer el blob desde el equipo para confirmarlo. Los bytes importados y sus hashes no se ven afectados.
     ingestion:
-      status: not_imported
+      status: imported
       pinned: true
+      imported_utc: "2026-11-24"
+      run_id: caj-invoice-agent-ingest-dev-4gkjb9v
+      outcome: succeeded
+      quantities:
+        files_total: 48
+        files_stored: 48
+        bytes_stored: 8761248617
+        files_skipped: 0
+        skipped_by_reason: {}
+        duplicates: 0
       storage_target: azure (rg-invoice-agent-dev, contenedor `raw`)
+      original_prefix: https://stinvoiceagentdevtdgb54.blob.core.windows.net/raw/DS-06/8b5027ab2dc6cc944e0ce7fe37997ce046121e66/original/
     verification:
       status: partially_verified
       notes: >-

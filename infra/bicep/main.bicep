@@ -1,4 +1,4 @@
-// Plataforma de datos de Invoice Agent (dev) - ESTADO: PREPARADA, NO DESPLEGADA.
+// Plataforma de datos de Invoice Agent (dev) - ESTADO: DESPLEGADA en dev (etapas 1 a 3).
 //
 // Alcance (Fase 2, aprobada): VNet + Service Endpoint, Storage (5 contenedores),
 // Key Vault, ACR Basic, Log Analytics, Managed Identity, RBAC por contenedor y

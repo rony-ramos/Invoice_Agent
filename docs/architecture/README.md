@@ -42,8 +42,9 @@ todavía y no hay recursos desplegados en Azure.**
 ## Plataforma de datos en Azure
 
 La plataforma de datos (Storage, Container Apps Job, ACR, Key Vault, Log
-Analytics, red) y el pipeline de ingesta están **preparados pero no
-desplegados**. Diseño, identidades, permisos, costos y supuestos:
+Analytics, red) y el pipeline de ingesta están **desplegados en `dev`**
+(`rg-invoice-agent-dev`); el candado de borrado, el presupuesto y los secretos
+siguen pendientes. Diseño, identidades, permisos, costos y supuestos:
 [azure-data-platform.md](azure-data-platform.md).
 
 ## Decisiones pendientes

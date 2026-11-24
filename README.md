@@ -75,23 +75,24 @@ Detalles en [docs/architecture/README.md](docs/architecture/README.md).
 | Evaluación CER/WER                | `evaluation/`                              | Planificado                   |
 | Experimentos de fine-tuning       | —                                          | Planificado                   |
 | Diffusion Models                  | —                                          | Línea experimental futura     |
-| Infraestructura Azure (Bicep)     | `infra/bicep`                              | **Preparado** (valida y pasa *what-if*); **no desplegado** |
-| Pipeline de ingesta de datasets   | `src/invoice_agent/ingestion`, `data/pipelines` | **Preparado** y probado con dobles; **no ejecutado** contra datos reales |
+| Infraestructura Azure (Bicep)     | `infra/bicep`                              | **Desplegado en `dev`** (etapas 1 a 3); candado, presupuesto y secretos pendientes |
+| Pipeline de ingesta de datasets   | `src/invoice_agent/ingestion`, `data/pipelines` | **Ejecutado en Azure**: DS-03, DS-04 y DS-06 importados como bytes originales; DS-02 bloqueado |
 | Estructura del repositorio y configuración | raíz, `.vscode/`, `.azure/`        | **Implementado**              |
 | Catálogo de datasets y esquemas JSON | `data/catalog`, `data/schemas`          | **Implementado** (borrador)   |
 
 ## Datasets candidatos
 
-Catálogo en [`data/catalog/datasets.yaml`](data/catalog/datasets.yaml). Ningún
-dataset ha sido importado y sus características (licencia, idioma, tamaño,
-anotaciones) están **pendientes de verificación**.
+Catálogo en [`data/catalog/datasets.yaml`](data/catalog/datasets.yaml). DS-03,
+DS-04 y DS-06 se importaron el 2026-11-24 como bytes originales (contenedor `raw`,
+commit fijado, sin datos en Git). Importar no es verificar: idioma, origen de la
+escritura, anotaciones, calidad y PII siguen **pendientes de revisión humana**.
 
-| ID    | Dataset                      | Fuente                                                                                  | Notas                                              |
+| ID    | Dataset                      | Fuente                                                                                  | Estado y notas                                     |
 | ----- | ---------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| DS-02 | Handwritten Receipts         | [Roboflow Universe](https://universe.roboflow.com/shadow-kolqs/handwritten-receipts-5dm3c) | Escritura humana esperada, sin verificar           |
-| DS-03 | Invoice Extraction Benchmark | [Hugging Face](https://huggingface.co/datasets/drew-ipp/invoice-extraction-benchmark)   | Tipo de documentos sin verificar                   |
-| DS-04 | CATMuS/modern                | [Hugging Face](https://huggingface.co/datasets/CATMuS/modern)                           | Escritura humana esperada; filtrado en español pendiente |
-| DS-06 | OpenHand-Synth               | [Hugging Face](https://huggingface.co/datasets/to-be/OpenHand-Synth)                    | Escritura sintética esperada; filtrado en español pendiente |
+| DS-02 | Handwritten Receipts         | [Roboflow Universe](https://universe.roboflow.com/shadow-kolqs/handwritten-receipts-5dm3c) | **Bloqueado** (sin secretos ni versión de exportación fijada); sin verificar |
+| DS-03 | Invoice Extraction Benchmark | [Hugging Face](https://huggingface.co/datasets/drew-ipp/invoice-extraction-benchmark)   | Importado: 372 archivos, 35,5 MiB; ficha declara corpus sintético en inglés |
+| DS-04 | CATMuS/modern                | [Hugging Face](https://huggingface.co/datasets/CATMuS/modern)                           | Importado: 4 de 213 archivos (shards `L<spa>` de `train`), 554 MiB; idioma del contenido sin verificar |
+| DS-06 | OpenHand-Synth               | [Hugging Face](https://huggingface.co/datasets/to-be/OpenHand-Synth)                    | Importado: 48 archivos, 8,16 GiB; escritura sintética; licencias de los textos fuente por revisar |
 
 ## Estructura del repositorio
 
@@ -106,7 +107,7 @@ Invoice_Agent/
 ├── data/                             Catálogo, esquemas y pipelines (sin datos)
 ├── evaluation/                       Evaluación CER/WER (planificada)
 ├── tests/                            Pruebas unitarias e integración
-├── infra/                            Infraestructura como código (Bicep, preparada; no desplegada)
+├── infra/                            Infraestructura como código (Bicep, desplegada en dev)
 ├── requirements/                     Lock con hashes de la imagen de ingesta
 ├── Dockerfile                        Imagen del job de ingesta (solo código)
 ├── docs/                             Arquitectura, datasets, desarrollo, operaciones

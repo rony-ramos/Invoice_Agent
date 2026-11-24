@@ -2,7 +2,7 @@
 
 Documentación de los pipelines de datos.
 
-> **Estado: desplegado en `dev` como Azure Container Apps Job; solo se ha ejecutado `selfcheck` y `plan` (DS-04).** No se ha importado ningún dataset.
+> **Estado: desplegado en `dev` como Azure Container Apps Job (imagen `0.3.0`); se ejecutaron `selfcheck`, `plan` e `ingest`.** El 2026-11-24 se importaron DS-03, DS-04 y DS-06 (bytes originales en `raw`); DS-02 sigue bloqueado. Cantidades y hashes de manifiesto: [`datasets.yaml`](../catalog/datasets.yaml).
 > El código está en [`src/invoice_agent/ingestion`](../../src/invoice_agent/ingestion)
 > (ver [docs/architecture/azure-data-platform.md](../../docs/architecture/azure-data-platform.md)).
 
@@ -118,6 +118,11 @@ Un adaptador (pendiente, depende de la verificación de cada dataset) entrega `R
 Esquema: [`../schemas/manifest.json`](../schemas/manifest.json) (JSON Schema 2020-12). Incluye procedencia (revisión, URL, archivos omitidos y por qué),
 hashes y tamaños por archivo, límites aplicados, duplicados, y las secciones de análisis. Los campos no verificados (licencia, idioma, tamaño…)
 se copian del catálogo como `pending_verification`.
+
+Al terminar, `ingest` escribe en el log un evento `ingestion completada` con un resumen **sin nombres de archivo ni contenido**: resultado, revisión,
+totales (archivos y bytes), conteo `rol:estado`, motivos de omisión (solo la etiqueta), duplicados y la referencia del manifiesto con su `sha256` y tamaño
+tal como se guardó. El manifiesto almacenado no se modifica; el hash solo se informa en el resumen. Sirve para auditar una ejecución cuando el
+firewall del Storage impide leer el blob desde fuera de la red del job.
 
 ### Variables de entorno
 

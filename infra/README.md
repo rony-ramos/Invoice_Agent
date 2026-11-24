@@ -2,10 +2,11 @@
 
 Infraestructura como código para la plataforma Azure de Invoice Agent.
 
-**Estado: preparada, NO desplegada.** Las plantillas Bicep compilan, pasan el
-linter y su *what-if* (solo lectura) es correcto, pero no se ha creado ningún
-recurso, rol, secreto ni se ha registrado ningún Resource Provider. El
-despliegue requiere aprobación explícita.
+**Estado: desplegada en `dev` (etapas 1 a 3 en `rg-invoice-agent-dev`).** Las
+plantillas Bicep compilan, pasan el linter y su *what-if* (solo lectura) es
+correcto. Quedan pendientes, y requieren aprobación explícita, el candado
+`CanNotDelete`, el presupuesto y los secretos con sus roles. Cualquier cambio
+en Azure se aplica por etapas y nunca sobre `rg-ronyramos2026-1438`.
 
 - [`bicep/`](bicep/README.md): plantillas, parámetros, etapas, comandos de
   despliegue propuestos, reversión y costos.
