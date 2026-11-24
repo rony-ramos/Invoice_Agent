@@ -1,0 +1,11 @@
+# Lista blanca: el contexto de build solo incluye lo necesario para la imagen.
+*
+!requirements/ingestion.lock.txt
+!src/
+!data/catalog/
+
+# Nunca dentro de la imagen
+**/__pycache__
+**/*.pyc
+**/.env
+**/.env.*

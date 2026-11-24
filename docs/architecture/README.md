@@ -39,9 +39,17 @@ todavía y no hay recursos desplegados en Azure.**
 | Validación         | `src/invoice_agent/validation`    | Reglas de consistencia                                |
 | Almacenamiento     | `src/invoice_agent/storage`       | Acceso a datos y artefactos                           |
 
+## Plataforma de datos en Azure
+
+La plataforma de datos (Storage, Container Apps Job, ACR, Key Vault, Log
+Analytics, red) y el pipeline de ingesta están **preparados pero no
+desplegados**. Diseño, identidades, permisos, costos y supuestos:
+[azure-data-platform.md](azure-data-platform.md).
+
 ## Decisiones pendientes
 
-- Servicios de Azure concretos y sus SDKs.
+- Servicios de Azure para inferencia (Foundry, Azure ML) y sus SDKs; quedaron
+  fuera de la plataforma de datos de esta fase.
 - Criterios del agente para elegir entre OCR, HTR y VLM.
 - Esquemas definitivos de salida (los actuales son borradores).
 - Estrategia de fine-tuning y almacenamiento de checkpoints (fuera de Git).

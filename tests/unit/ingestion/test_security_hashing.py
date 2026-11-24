@@ -1,0 +1,138 @@
+"""Allowlist de dominios, rutas/claves seguras, saneamiento de texto y hashes."""
+
+from __future__ import annotations
+
+import hashlib
+
+import pytest
+from fakes import sha256
+
+from invoice_agent.ingestion.errors import ConfigError, SecurityError
+from invoice_agent.ingestion.hashing import StreamDigest, normalize_sha256
+from invoice_agent.ingestion.security import (
+    DomainAllowlist,
+    build_blob_key,
+    parse_domain_list,
+    redact_url,
+    safe_relative_path,
+    safe_segment,
+    sanitize_text,
+)
+
+ALLOW = DomainAllowlist(["huggingface.co", "*.hf.co", "api.roboflow.com"])
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://huggingface.co/datasets/a/b",
+        "https://cdn-lfs.hf.co/repos/x",
+        "https://api.roboflow.com/ws/proj/1",
+        "https://HuggingFace.co:443/x",
+    ],
+)
+def test_allowlist_accepts_expected_urls(url: str) -> None:
+    assert ALLOW.check_url(url) == url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://huggingface.co/x",  # sin TLS
+        "ftp://huggingface.co/x",
+        "https://evilhuggingface.co/x",  # coincidencia parcial del nombre
+        "https://huggingface.co.evil.com/x",  # el dominio permitido como prefijo
+        "https://hf.co/x",  # `*.hf.co` no admite el dominio raiz
+        "https://user:pw@huggingface.co/x",  # credenciales embebidas
+        "https://huggingface.co:8443/x",  # puerto no estandar
+        "https://127.0.0.1/x",  # IP literal
+        "https://[::1]/x",
+        "https://169.254.169.254/latest/meta-data",
+        "https:///x",
+        "https://localhost/x",
+    ],
+)
+def test_allowlist_rejects_dangerous_urls(url: str) -> None:
+    with pytest.raises(SecurityError):
+        ALLOW.check_url(url)
+
+
+@pytest.mark.parametrize("pattern", ["*.com", "*", "https://a.com", "a.com/x", "a*.com", ""])
+def test_allowlist_rejects_unsafe_patterns(pattern: str) -> None:
+    with pytest.raises(ConfigError):
+        DomainAllowlist([pattern])
+
+
+def test_parse_domain_list_ignores_blanks() -> None:
+    assert parse_domain_list("a.example.com, ,*.b.example.com").is_allowed("x.b.example.com")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../evil.txt",
+        "a/../../evil",
+        "/etc/passwd",
+        "C:/Windows/x",
+        "a\\b.txt",
+        "a//b",
+        "a/./b",
+        "a/b/",
+        "",
+        "a\x00b",
+        "con trol\x07.txt",
+        "name.",
+        " leading",
+        "x" * 300,
+    ],
+)
+def test_safe_relative_path_rejects_traversal_and_oddities(path: str) -> None:
+    with pytest.raises(SecurityError):
+        safe_relative_path(path)
+
+
+def test_safe_relative_path_accepts_normal_and_unicode_names() -> None:
+    assert safe_relative_path("train/img_001.png") == ("train", "img_001.png")
+    assert safe_relative_path("recibos/ñandú 01.jpg") == ("recibos", "ñandú 01.jpg")
+
+
+def test_safe_segment_rejects_dotdot() -> None:
+    with pytest.raises(SecurityError):
+        safe_segment("..")
+
+
+def test_build_blob_key_joins_and_limits_length() -> None:
+    assert build_blob_key(["DS-03", "abc", "original"], "a/b.png") == "DS-03/abc/original/a/b.png"
+    with pytest.raises(SecurityError):
+        build_blob_key(["a"], "/".join(["x" * 200] * 6))
+    with pytest.raises(SecurityError):
+        build_blob_key(["a", ".."], "b")
+
+
+def test_redact_url_drops_query_credentials_and_fragment() -> None:
+    redacted = redact_url("https://user:pw@api.roboflow.com/a/b?api_key=SECRET#frag")
+    assert redacted == "https://api.roboflow.com/a/b"
+    assert "SECRET" not in redacted
+
+
+def test_sanitize_text_strips_controls_and_truncates() -> None:
+    assert sanitize_text("a\nb\x1b[31mc\r") == "a b [31mc"
+    assert len(sanitize_text("x" * 1000, 50)) == 50
+
+
+def test_stream_digest_matches_hashlib() -> None:
+    digest = StreamDigest()
+    for chunk in (b"hello ", b"world"):
+        digest.update(chunk)
+    assert digest.size == 11
+    assert digest.sha256_hex == sha256(b"hello world")
+    assert digest.md5_digest == hashlib.md5(b"hello world", usedforsecurity=False).digest()
+    assert len(digest.md5_b64) == 24
+
+
+def test_normalize_sha256() -> None:
+    good = "A" * 64
+    assert normalize_sha256(good) == "a" * 64
+    assert normalize_sha256("abc") is None
+    assert normalize_sha256(None) is None
+    assert normalize_sha256(123) is None

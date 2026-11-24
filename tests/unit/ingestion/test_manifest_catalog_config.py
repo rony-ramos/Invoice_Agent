@@ -1,0 +1,257 @@
+"""Manifiesto (esquema), catalogo con compuerta de pinning y configuracion fail-closed."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from fakes import (
+    BASE_ENV,
+    CATALOG_PATH,
+    FIXED_NOW,
+    MANIFEST_SCHEMA_PATH,
+    SHA,
+    load_entry,
+    make_env,
+    make_settings,
+    sha256,
+)
+from jsonschema import Draft202012Validator
+
+from invoice_agent.ingestion.catalog import load_catalog, require_pinned
+from invoice_agent.ingestion.config import FORBIDDEN_ENV_VARS, Settings
+from invoice_agent.ingestion.errors import ConfigError, NotPinnedError
+from invoice_agent.ingestion.manifest import ManifestBuilder, canonical_json
+from invoice_agent.ingestion.pipeline import _dataset_block, _limits, _source_block
+from invoice_agent.ingestion.sources import SourcePlan
+
+VALIDATOR = Draft202012Validator(json.loads(MANIFEST_SCHEMA_PATH.read_text(encoding="utf-8")))
+
+
+def _manifest(**file_overrides: object) -> dict:
+    entry = load_entry("DS-03")
+    plan = SourcePlan(kind="huggingface", revision=SHA)
+    builder = ManifestBuilder(
+        run_id="run-1",
+        dataset=_dataset_block(entry),
+        source=_source_block(plan, entry),
+        limits=_limits(make_settings()),
+        started=FIXED_NOW,
+    )
+    base = {
+        "role": "original",
+        "path": "a.bin",
+        "container": "raw",
+        "key": "DS-03/x/original/a.bin",
+        "size": 3,
+        "sha256": sha256(b"abc"),
+        "md5_b64": "kAFQmDzST7DWlj99KOF/cg==",
+        "status": "uploaded",
+    }
+    builder.add_file(**{**base, **file_overrides})
+    builder.add_file(
+        role="original",
+        path="loader.py",
+        container=None,
+        key=None,
+        size=None,
+        sha256=None,
+        md5_b64=None,
+        status="skipped",
+        reason="executable_code_not_ingested",
+    )
+    return builder.build(finished=FIXED_NOW, outcome="succeeded")
+
+
+def _errors(manifest: dict) -> list[str]:
+    return [e.message for e in VALIDATOR.iter_errors(manifest)]
+
+
+def test_schema_itself_is_valid() -> None:
+    Draft202012Validator.check_schema(VALIDATOR.schema)
+
+
+def test_builder_output_conforms_to_schema_and_totals_are_correct() -> None:
+    manifest = _manifest()
+    assert _errors(manifest) == []
+    assert manifest["totals"] == {
+        "files_total": 2,
+        "files_stored": 1,
+        "bytes_stored": 3,
+        "files_skipped": 1,
+    }
+    assert manifest["source"]["trust_remote_code"] is False
+    assert manifest["dataset"]["license"] == "pending_verification"  # no se inventan licencias
+
+
+def test_manifest_is_deterministic_and_sorted() -> None:
+    assert canonical_json(_manifest()) == canonical_json(_manifest())
+    assert canonical_json({"b": 1, "a": [2, 1]}) == b'{"a":[2,1],"b":1}'
+    assert [f["path"] for f in _manifest()["files"]] == ["a.bin", "loader.py"]
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        lambda m: m["source"].update(trust_remote_code=True),
+        lambda m: m["files"][0].update(sha256="XYZ"),
+        lambda m: m["files"][0].update(status="mystery"),
+        lambda m: m["files"][0]["blob"].update(container="benchmark"),
+        lambda m: m.pop("totals"),
+        lambda m: m.update(outcome="maybe"),
+        lambda m: m.update(manifest_version=2),
+    ],
+)
+def test_schema_rejects_invalid_manifests(mutation) -> None:
+    manifest = _manifest()
+    mutation(manifest)
+    assert _errors(manifest)
+
+
+# --- catalogo ---------------------------------------------------------------
+
+
+def test_catalog_has_exactly_the_four_selected_datasets() -> None:
+    catalog = load_catalog(CATALOG_PATH)
+    assert sorted(catalog) == ["DS-02", "DS-03", "DS-04", "DS-06"]
+    assert {d.kind for d in catalog.values()} == {"huggingface", "roboflow"}
+
+
+def test_discarded_datasets_never_appear() -> None:
+    text = CATALOG_PATH.read_text(encoding="utf-8").lower()
+    assert "mmuisd" not in text and "dysgraphia" not in text
+
+
+def test_catalog_does_not_invent_unverified_facts() -> None:
+    for entry in load_catalog(CATALOG_PATH).values():
+        raw = entry.raw
+        for field in ("license", "language", "writing_origin", "version"):
+            assert raw[field] == "pending_verification", (entry.id, field)
+        assert raw["hashes"] == {"status": "not_computed"}
+        assert raw["ingestion"]["pinned"] is False
+        assert raw["ingestion"]["status"] == "not_imported"
+    assert load_entry("DS-04").raw["spanish_filtering"]["status"] == "pending"
+    assert load_entry("DS-06").raw["spanish_filtering"]["status"] == "pending"
+    assert load_entry("DS-06").raw["writing_origin_expected"] == "synthetic"
+    assert load_entry("DS-04").raw["writing_origin_expected"] == "human"
+
+
+@pytest.mark.parametrize("dataset_id", ["DS-02", "DS-03", "DS-04", "DS-06"])
+def test_shipped_catalog_is_not_pinned_so_ingest_is_blocked(dataset_id: str) -> None:
+    with pytest.raises(NotPinnedError):
+        require_pinned(load_entry(dataset_id))
+
+
+@pytest.mark.parametrize(
+    "bad", ["main", "v1.0", "ABCDEF" * 6 + "ABCD", "abc123", "pending_verification"]
+)
+def test_hugging_face_requires_exact_commit_sha(bad: str) -> None:
+    with pytest.raises(NotPinnedError):
+        require_pinned(load_entry("DS-03", revision=bad))
+
+
+def test_pinning_accepts_exact_sha_and_roboflow_version() -> None:
+    assert require_pinned(load_entry("DS-03", revision=SHA)).revision == SHA
+    pinned = require_pinned(load_entry("DS-02", version="3", export_format="coco"))
+    assert (pinned.version, pinned.export_format) == (3, "coco")
+    with pytest.raises(NotPinnedError):
+        require_pinned(load_entry("DS-02", version="3", export_format="weird"))
+    with pytest.raises(NotPinnedError):
+        require_pinned(load_entry("DS-02", version="latest", export_format="coco"))
+
+
+def _write_catalog(tmp_path: Path, body: str) -> Path:
+    path = tmp_path / "catalog.yaml"
+    path.write_text("datasets:\n" + body, encoding="utf-8")
+    return path
+
+
+HF_ITEM = """  - id: DS-09
+    name: {name}
+    platform: Hugging Face
+    url: {url}
+    source: {{kind: huggingface, repo_id: {repo}}}
+"""
+
+
+def test_catalog_rejects_discarded_datasets(tmp_path: Path) -> None:
+    body = HF_ITEM.format(name="MMUISD HCR", url="https://huggingface.co/datasets/o/n", repo="o/n")
+    with pytest.raises(ConfigError):
+        load_catalog(_write_catalog(tmp_path, body))
+
+
+def test_catalog_rejects_url_repo_mismatch_and_foreign_hosts(tmp_path: Path) -> None:
+    for url in ("https://huggingface.co/datasets/o/other", "https://evil.example.com/datasets/o/n"):
+        body = HF_ITEM.format(name="Ok", url=url, repo="o/n")
+        with pytest.raises(ConfigError):
+            load_catalog(_write_catalog(tmp_path, body))
+
+
+def test_catalog_rejects_duplicate_ids_and_missing_source(tmp_path: Path) -> None:
+    ok = HF_ITEM.format(name="Ok", url="https://huggingface.co/datasets/o/n", repo="o/n")
+    with pytest.raises(ConfigError):
+        load_catalog(_write_catalog(tmp_path, ok + ok))
+    with pytest.raises(ConfigError):
+        load_catalog(_write_catalog(tmp_path, "  - id: DS-09\n    name: x\n"))
+
+
+# --- configuracion ----------------------------------------------------------
+
+
+def test_settings_load_defaults_and_derive_account_url() -> None:
+    settings = Settings.from_env(BASE_ENV)
+    assert settings.storage_account_url == "https://sttestaccount01.blob.core.windows.net"
+    assert settings.trust_remote_code is False and settings.include_code_files is False
+    assert settings.max_bytes_per_dataset == 5 * 1024**3
+    assert settings.mode is None and settings.run_id == "run-0001"
+
+
+@pytest.mark.parametrize("name", FORBIDDEN_ENV_VARS)
+def test_keys_and_sas_make_startup_fail(name: str) -> None:
+    with pytest.raises(ConfigError) as info:
+        Settings.from_env(make_env(**{name: "VALOR-SECRETO-123"}))
+    assert name in str(info.value)
+    assert "VALOR-SECRETO-123" not in str(info.value)  # el valor nunca se muestra
+
+
+@pytest.mark.parametrize("value", ["1", "true", "TRUE", "yes", "on"])
+def test_trust_remote_code_can_never_be_enabled(value: str) -> None:
+    with pytest.raises(ConfigError):
+        Settings.from_env(make_env(INGEST_TRUST_REMOTE_CODE=value))
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"AZURE_STORAGE_ACCOUNT_NAME": "Bad_Name"},
+        {"AZURE_STORAGE_ACCOUNT_NAME": ""},
+        {"AZURE_CLIENT_ID": "not-a-guid"},
+        {"AZURE_STORAGE_CONTAINER_RAW": "UPPER"},
+        {"INGEST_ALLOWED_DOMAINS": "*.com"},
+        {"INGEST_ALLOWED_DOMAINS": ""},
+        {"INGEST_MODE": "delete"},
+        {"INGEST_MAX_FILE_BYTES": "0"},
+        {"INGEST_MAX_FILE_BYTES": "abc"},
+        {"INGEST_RUN_ID": "../escape"},
+        {"INGEST_RUN_ID": "x" * 80},
+        {"AZURE_STORAGE_ENDPOINT_SUFFIX": "evil.com/path"},
+    ],
+)
+def test_invalid_configuration_is_rejected(override: dict[str, str]) -> None:
+    with pytest.raises(ConfigError):
+        Settings.from_env(make_env(**override))
+
+
+def test_secrets_never_appear_in_repr_or_public_summary() -> None:
+    settings = Settings.from_env(make_env(ROBOFLOW_API_KEY="RF-SECRET-1", HF_TOKEN="HF-SECRET-2"))
+    dumped = repr(settings) + json.dumps(settings.public_summary())
+    assert "RF-SECRET-1" not in dumped and "HF-SECRET-2" not in dumped
+    assert settings.public_summary()["has_roboflow_credential"] is True
+    assert settings.public_summary()["has_hf_credential"] is True
+
+
+def test_run_id_falls_back_to_job_execution_name() -> None:
+    env = {k: v for k, v in BASE_ENV.items() if k != "INGEST_RUN_ID"}
+    env["CONTAINER_APP_JOB_EXECUTION_NAME"] = "job-abc123"
+    assert Settings.from_env(env).run_id == "job-abc123"

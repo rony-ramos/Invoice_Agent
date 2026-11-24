@@ -18,6 +18,12 @@ secrets/
 credentials.json
 service-principal*.json
 *.publishsettings
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+.netrc
+.pypirc
 
 # --- Entornos virtuales ------------------------------------------------------
 .venv/
@@ -54,30 +60,24 @@ htmlcov/
 /data/**/*.jsonl
 /data/**/*.csv
 
-# --- Imagenes y documentos escaneados (solo bajo rutas de datos/resultados) ---
-/data/**/*.jpg
-/data/**/*.jpeg
-/data/**/*.png
-/data/**/*.tif
-/data/**/*.tiff
-/data/**/*.bmp
-/data/**/*.gif
-/data/**/*.webp
-/data/**/*.pdf
-/evaluation/**/*.jpg
-/evaluation/**/*.jpeg
-/evaluation/**/*.png
-/evaluation/**/*.tif
-/evaluation/**/*.tiff
-/evaluation/**/*.pdf
-/notebooks/**/*.jpg
-/notebooks/**/*.jpeg
-/notebooks/**/*.png
-/notebooks/**/*.tif
-/notebooks/**/*.tiff
-/notebooks/**/*.pdf
+# --- Imagenes y documentos escaneados -----------------------------------------
+# Regla general: ninguna imagen ni PDF se versiona en ninguna ruta del
+# repositorio (incluye imagenes y PDFs de prueba). Unica ruta autorizada:
+# /docs/assets/ (diagramas o capturas de documentacion, sin datos reales).
+# Las pruebas deben generar sus imagenes de forma sintetica en tiempo de ejecucion.
+*.jpg
+*.jpeg
+*.png
+*.tif
+*.tiff
+*.bmp
+*.gif
+*.webp
+*.heic
+*.pdf
+!/docs/assets/**
 
-# --- Checkpoints y pesos de modelos ------------------------------------------
+# --- Checkpoints, pesos de modelos y binarios serializados --------------------
 *.pt
 *.pth
 *.ckpt
@@ -86,6 +86,16 @@ htmlcov/
 *.pdparams
 *.pdopt
 *.pdmodel
+*.bin
+*.pkl
+*.pickle
+*.h5
+*.hdf5
+*.pb
+*.joblib
+*.npy
+*.npz
+*.gguf
 checkpoints/
 weights/
 
@@ -102,6 +112,12 @@ weights/
 *.tfstate.*
 /infra/**/*.local.json
 /infra/**/*.local.bicepparam
+# ARM JSON generado por `az bicep build` (derivado; el fuente es el .bicep) y
+# salidas de what-if, que pueden contener identificadores de suscripcion.
+/infra/bicep/main.json
+/infra/bicep/modules/**/*.json
+/infra/**/*.whatif.*
+/infra/**/*.out.json
 
 # --- Configuracion local de Azure (puede contener IDs de suscripcion/tenant) -
 /.azure/*
