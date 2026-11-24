@@ -3,10 +3,11 @@
 Plantillas [Bicep](https://learn.microsoft.com/azure/azure-resource-manager/bicep/)
 de la plataforma de datos de Invoice Agent en Azure.
 
-> **Estado: preparado, NO desplegado.** Las plantillas compilan, pasan el linter
-> y su *what-if* (solo lectura) es correcto, pero no se ha creado ningún recurso,
-> rol ni secreto, ni se ha registrado ningún Resource Provider. El despliegue
-> corresponde al Prompt 04 y requiere aprobación explícita.
+> **Estado: desplegado en `dev` (etapas 1 a 3 en `rg-invoice-agent-dev`).** Las
+> plantillas compilan, pasan el linter y su *what-if* (solo lectura) es correcto.
+> Sin aplicar y con aprobación explícita pendiente: el candado `CanNotDelete`,
+> el presupuesto (`deployBudget`) y los secretos con sus roles
+> (`assignSecretRoles`). Los comandos de abajo son la referencia del despliegue ya realizado.
 > Diseño y decisiones: [docs/architecture/azure-data-platform.md](../../docs/architecture/azure-data-platform.md).
 
 ## Estructura
@@ -65,7 +66,7 @@ referencias a secretos de Key Vault (que fallarían si el secreto aún no existe
 | `logRetentionDays` / `logDailyQuotaGb` | `30` / `'0.1'`                     | Retención y tope diario de ingesta (cadena decimal)                      |
 | `deployBudget` / `budgetAmount` / `budgetStartDate` / `budgetContactEmails` | `false` / `50` / `2026-12-01` / `[]` | Presupuesto opcional; correos solo en `*.local.bicepparam`; la fecha debe ser el primer día de un mes |
 | `dataRoleAssignments`              | `[]`                                   | Roles de datos para personas/grupos (`principalId` en `*.local.bicepparam`) |
-| `ingestionImageName` / `ingestionImageTag` / `ingestionImageDigest` | `invoice-agent-ingest` / `0.2.0` / vacío | Imagen del job; fijar el **digest** tras publicarla (en `main.local.bicepparam`) |
+| `ingestionImageName` / `ingestionImageTag` / `ingestionImageDigest` | `invoice-agent-ingest` / `0.3.0` / vacío | Imagen del job; fijar el **digest** tras publicarla (en `main.local.bicepparam`) |
 | `jobCpu` / `jobMemory` / `jobTimeoutSeconds` | `'1.0'` / `2Gi` / `7200`        | Recursos y límite de tiempo del job                                      |
 | `maxBytesPerDataset` / `maxFileBytes` / `maxImagePixels` | `12 GiB` / `1 GiB` / `100 M` | Límites del pipeline. El tope por dataset subió de 5 a 12 GiB porque DS-06 pesa ~8,2 GiB según el listado de Hugging Face (por verificar con `plan`); el tope por archivo sigue en 1 GiB |
 | `allowedDownloadDomains`           | ver `main.bicepparam`                  | Allowlist de dominios de descarga; **confirmar con la ejecución `plan`** |
@@ -106,7 +107,7 @@ Límites del *what-if*: no valida cuotas, disponibilidad de nombres, registro de
 la imagen ni de los secretos, ni si la región admite perfiles de carga de trabajo. Esos puntos se comprueban en la
 fase de despliegue.
 
-## Despliegue (propuesto; NO ejecutar sin aprobación — Prompt 04)
+## Despliegue (referencia; cada paso requiere aprobación explícita)
 
 1. **Registrar Resource Providers** (hoy aparecen sin registrar: `Microsoft.KeyVault`, `Microsoft.Network`,
    `Microsoft.ContainerRegistry`, `Microsoft.OperationalInsights`, `Microsoft.Insights` y `Microsoft.App`):
@@ -130,7 +131,7 @@ fase de despliegue.
 4. **Imagen** (el job no arranca sin ella):
 
    ```powershell
-   az acr build --registry <acr> --image invoice-agent-ingest:0.2.0 .
+   az acr build --registry <acr> --image invoice-agent-ingest:0.3.0 .
    ```
 
    Si *ACR Tasks* está restringido en la suscripción FreeTrial, usar el método local (requiere Docker en ejecución).
@@ -138,9 +139,9 @@ fase de despliegue.
    solo hace falta para sustituirla al actualizar parches de seguridad:
 
    ```powershell
-   docker build -t <acr>.azurecr.io/invoice-agent-ingest:0.2.0 .
+   docker build -t <acr>.azurecr.io/invoice-agent-ingest:0.3.0 .
    az acr login --name <acr>
-   docker push <acr>.azurecr.io/invoice-agent-ingest:0.2.0
+   docker push <acr>.azurecr.io/invoice-agent-ingest:0.3.0
    ```
 
    Anota el digest resultante en `ingestionImageDigest`.

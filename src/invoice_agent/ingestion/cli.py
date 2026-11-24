@@ -24,7 +24,7 @@ from invoice_agent.ingestion.catalog import load_catalog
 from invoice_agent.ingestion.config import Settings
 from invoice_agent.ingestion.errors import ConfigError, IngestionError
 from invoice_agent.ingestion.http import SafeHttpClient
-from invoice_agent.ingestion.pipeline import RunContext, run_ingest, run_plan
+from invoice_agent.ingestion.pipeline import RunContext, ingest_summary, run_ingest, run_plan
 from invoice_agent.ingestion.security import sanitize_text
 from invoice_agent.ingestion.sinks import build_azure_sink
 from invoice_agent.ingestion.sources import Source
@@ -93,7 +93,9 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
             LOGGER.info("plan completado", extra={"fields": {"estimate": report["estimate"]}})
         else:
             manifest = run_ingest(ctx, entry, source)
-            LOGGER.info("ingestion completada", extra={"fields": {"totals": manifest["totals"]}})
+            LOGGER.info(
+                "ingestion completada", extra={"fields": {"summary": ingest_summary(manifest)}}
+            )
         return 0
     except IngestionError as exc:
         LOGGER.error(

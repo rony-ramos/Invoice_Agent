@@ -37,7 +37,7 @@ from invoice_agent.ingestion.errors import (
     NotPinnedError,
     SecurityError,
 )
-from invoice_agent.ingestion.pipeline import run_ingest, run_plan
+from invoice_agent.ingestion.pipeline import ingest_summary, run_ingest, run_plan
 from invoice_agent.ingestion.sources import RemoteFile, SourcePlan
 from invoice_agent.ingestion.sources.huggingface import HuggingFaceSource
 from invoice_agent.ingestion.sources.roboflow import RoboflowSource
@@ -81,7 +81,8 @@ def _errors(manifest: dict) -> list[str]:
 def test_plan_estimates_without_downloading_or_storing_data() -> None:
     ctx, session, sink, source, _ = _setup()
     session.routes[hf_api_url(REPO, "main")] = session.routes[hf_api_url(REPO, SHA)]
-    report = run_plan(ctx, source=source, entry=load_entry("DS-03"))  # sin fijar: solo plan
+    unpinned = load_entry("DS-03", revision="pending_verification")
+    report = run_plan(ctx, source=source, entry=unpinned)  # sin fijar: solo plan
     assert report["estimate"]["files"] == 3  # loader.py excluido
     assert report["estimate"]["bytes"] == sum(len(FILES[p]) for p in FILES if p != "loader.py")
     assert report["estimate"]["verdict"] == "within_limits"
@@ -276,7 +277,77 @@ def test_ingest_stores_originals_immutably_with_verified_hashes_and_manifest() -
             assert originals[path]["size"] == len(data)
             assert originals[path]["status"] == "uploaded"
     assert manifest["source"]["revision"] == SHA
-    assert manifest["dataset"]["license"] == "pending_verification"  # no se inventa nada
+    # el manifiesto copia lo que dice el catalogo: licencia verificada contra la fuente, el resto
+    # (idioma, origen de la escritura) sigue pendiente y no se inventa
+    assert manifest["dataset"]["license"] == "CC-BY-4.0"
+    assert manifest["dataset"]["language"] == "pending_verification"
+    assert manifest["dataset"]["writing_origin"] == "pending_verification"
+    assert manifest["dataset"]["verification_status"] == "partially_verified"
+
+
+def test_manifest_sha256_is_reported_so_the_catalog_never_needs_to_read_the_blob() -> None:
+    ctx, _, sink, source, entry = _setup()
+    manifest = run_ingest(ctx, entry, source)
+    stored = sink.blobs[("raw", MANIFEST_KEY)]
+    blob = manifest["manifest_blob"]
+    assert blob["sha256"] == sha256(stored) and blob["size"] == len(stored)
+    assert (blob["container"], blob["key"]) == ("raw", MANIFEST_KEY)
+    assert _errors(manifest) == []  # el esquema admite sha256/size en `manifest_blob`
+    # el manifiesto almacenado no puede contener su propio hash
+    assert "sha256" not in sink.get_json("raw", MANIFEST_KEY)["manifest_blob"]
+
+
+def test_ingest_summary_is_aggregated_and_exposes_no_file_names() -> None:
+    ctx, _, _, source, entry = _setup()
+    manifest = run_ingest(ctx, entry, source)
+    summary = ingest_summary(manifest)
+    assert summary["outcome"] == "succeeded" and summary["revision"] == SHA
+    assert summary["totals"] == manifest["totals"]
+    assert summary["duplicates"] == 1
+    assert summary["manifest_blob"]["sha256"] == manifest["manifest_blob"]["sha256"]
+    assert summary["files_by_role_status"]["original:uploaded"] == 3
+    assert summary["files_by_role_status"]["original:skipped"] == 1
+    assert summary["skipped_or_rejected_by_reason"]["executable_code_not_ingested"] == 1
+    rendered = json.dumps(summary)
+    for private in ("loader.py", "train.zip", "notes.txt", "bad.png", "this is not a png"):
+        assert private not in rendered
+
+
+def test_ingest_summary_keeps_only_the_reason_label_not_free_text() -> None:
+    manifest = {
+        "outcome": "succeeded",
+        "totals": {},
+        "files": [
+            {
+                "role": "derived",
+                "status": "rejected",
+                "reason": "invalid_image: texto libre secreto",
+            },
+            {"role": "original", "status": "skipped", "reason": "excluded_by_filter"},
+        ],
+    }
+    summary = ingest_summary(manifest)
+    assert summary["skipped_or_rejected_by_reason"] == {
+        "excluded_by_filter": 1,
+        "invalid_image": 1,
+    }
+    assert "secreto" not in json.dumps(summary)
+
+
+def test_cli_ingest_logs_the_manifest_hash_and_totals_only(
+    cli_env: MemorySink, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ctx, _, _, source, entry = _setup()
+    manifest = run_ingest(ctx, entry, source)
+    monkeypatch.setattr(cli, "run_ingest", lambda *_a, **_k: manifest)
+    assert cli.main(["ingest", "--dataset", "DS-03"], make_env()) == 0
+    out = capsys.readouterr().out
+    done = [json.loads(line) for line in out.splitlines() if "ingestion completada" in line]
+    assert len(done) == 1
+    summary = done[0]["summary"]
+    assert summary["manifest_blob"]["sha256"] == manifest["manifest_blob"]["sha256"]
+    assert summary["totals"]["files_stored"] == manifest["totals"]["files_stored"]
+    assert "loader.py" not in out and "train.zip" not in out
 
 
 def test_ingest_extracts_archives_validates_images_and_reports_duplicates() -> None:
@@ -350,7 +421,7 @@ def test_existing_blob_with_a_different_hash_is_reported_as_integrity_error() ->
 def test_not_pinned_dataset_cannot_be_ingested_and_touches_nothing() -> None:
     ctx, session, sink, source, _ = _setup()
     with pytest.raises(NotPinnedError):
-        run_ingest(ctx, load_entry("DS-03"), source)
+        run_ingest(ctx, load_entry("DS-03", revision="pending_verification"), source)
     assert sink.blobs == {} and session.calls == []
 
 
@@ -519,7 +590,8 @@ def test_cli_plan_writes_report_to_artifacts(cli_env: MemorySink) -> None:
 
 
 def test_cli_uses_ingest_mode_env_and_blocks_unpinned_ingest(cli_env: MemorySink) -> None:
-    env = make_env(INGEST_MODE="ingest", INGEST_DATASET_ID="DS-04")
+    # DS-02 (Roboflow) sigue sin version/formato fijados y bloqueado en el catalogo
+    env = make_env(INGEST_MODE="ingest", INGEST_DATASET_ID="DS-02")
     assert cli.main([], env) == NotPinnedError.exit_code
     assert cli_env.blobs == {}
 

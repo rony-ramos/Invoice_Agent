@@ -1,4 +1,4 @@
-// Plataforma de datos de Invoice Agent (dev) - ESTADO: PREPARADA, NO DESPLEGADA.
+// Plataforma de datos de Invoice Agent (dev) - ESTADO: DESPLEGADA en dev (etapas 1 a 3).
 //
 // Alcance (Fase 2, aprobada): VNet + Service Endpoint, Storage (5 contenedores),
 // Key Vault, ACR Basic, Log Analytics, Managed Identity, RBAC por contenedor y
@@ -159,7 +159,7 @@ param dataRoleAssignments array = []
 param ingestionImageName string = 'invoice-agent-ingest'
 
 @description('Tag de la imagen (se ignora si se indica digest).')
-param ingestionImageTag string = '0.2.0'
+param ingestionImageTag string = '0.3.0'
 
 @description('Digest de la imagen (sha256:...). Recomendado para fijarla de forma inmutable.')
 param ingestionImageDigest string = ''

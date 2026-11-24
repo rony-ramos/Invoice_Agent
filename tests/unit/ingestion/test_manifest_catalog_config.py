@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -87,7 +88,8 @@ def test_builder_output_conforms_to_schema_and_totals_are_correct() -> None:
         "files_skipped": 1,
     }
     assert manifest["source"]["trust_remote_code"] is False
-    assert manifest["dataset"]["license"] == "pending_verification"  # no se inventan licencias
+    assert manifest["dataset"]["license"] == "CC-BY-4.0"  # verificada contra la fuente (DS-03)
+    assert manifest["dataset"]["language"] == "pending_verification"  # lo demas no se inventa
 
 
 def test_manifest_is_deterministic_and_sorted() -> None:
@@ -128,24 +130,117 @@ def test_discarded_datasets_never_appear() -> None:
     assert "mmuisd" not in text and "dysgraphia" not in text
 
 
+PINNED_SHAS = {
+    "DS-03": "446bab08662790cb39457792243bff5704373b95",
+    "DS-04": "a23ea5136db7512c1d9ef08698aac8335c3e3be0",
+    "DS-06": "8b5027ab2dc6cc944e0ce7fe37997ce046121e66",
+}
+
+
+# Resultado de la corrida remota del 2026-11-24 (del log del job: el manifiesto no se lee
+# desde el equipo).
+IMPORTED = {
+    "DS-03": {
+        "run_id": "caj-invoice-agent-ingest-dev-0ykrydg",
+        "files_total": 385,
+        "files_stored": 372,
+        "bytes_stored": 37_260_948,
+        "skipped": {"executable_code_not_ingested": 13},
+        "manifest_sha256": "43e4e7bed03a8394c32d45bc979a7808053a56c454a73bbd6b7d3a018386cfd9",
+    },
+    "DS-04": {
+        "run_id": "caj-invoice-agent-ingest-dev-1yslafd",
+        "files_total": 213,
+        "files_stored": 4,
+        "bytes_stored": 581_106_655,
+        "skipped": {"excluded_by_filter": 209},
+        "manifest_sha256": "48aeebcbfe7da6c15dfb0241b25d04cc03c9e71c5086d0a30b3dfc55a432452b",
+    },
+    "DS-06": {
+        "run_id": "caj-invoice-agent-ingest-dev-4gkjb9v",
+        "files_total": 48,
+        "files_stored": 48,
+        "bytes_stored": 8_761_248_617,
+        "skipped": {},
+        "manifest_sha256": "516c50d52b154c0821ab2eb0538c407e4d2e2f73ee7a48d893bc12451eb7eb20",
+    },
+}
+
+
 def test_catalog_does_not_invent_unverified_facts() -> None:
-    for entry in load_catalog(CATALOG_PATH).values():
+    catalog = load_catalog(CATALOG_PATH)
+    for entry in catalog.values():
         raw = entry.raw
-        for field in ("license", "language", "writing_origin", "version"):
+        # nunca se afirma sin verificar por una persona: idioma, origen de la escritura, version
+        for field in ("language", "writing_origin", "version"):
             assert raw[field] == "pending_verification", (entry.id, field)
-        assert raw["hashes"] == {"status": "not_computed"}
-        assert raw["ingestion"]["pinned"] is False
-        assert raw["ingestion"]["status"] == "not_imported"
-    assert load_entry("DS-04").raw["spanish_filtering"]["status"] == "pending"
-    assert load_entry("DS-06").raw["spanish_filtering"]["status"] == "pending"
-    assert load_entry("DS-06").raw["writing_origin_expected"] == "synthetic"
-    assert load_entry("DS-04").raw["writing_origin_expected"] == "human"
+        # importar bytes no cuenta muestras ni particiones: siguen sin verificar
+        assert raw["size"] == {"samples": "pending_verification", "splits": "pending_verification"}
+        # un `: ` dentro de un texto plano de YAML lo convierte en un mapa y rompe el manifiesto
+        assert all(isinstance(item, str) for item in raw["limitations"]), entry.id
+    # DS-02 sigue completamente sin verificar y bloqueado (sin secretos ni IAM en esta fase)
+    ds02 = catalog["DS-02"].raw
+    assert ds02["license"] == "pending_verification"
+    assert ds02["hashes"] == {"status": "not_computed"}
+    assert ds02["ingestion"]["status"] == "blocked" and ds02["ingestion"]["pinned"] is False
+    assert ds02["ingestion"]["blocked_reason"]
+    # La licencia solo se registra donde hay evidencia de la fuente (y no sustituye revision humana)
+    for dataset_id in PINNED_SHAS:
+        raw = catalog[dataset_id].raw
+        assert raw["license"] == "CC-BY-4.0", dataset_id
+        assert raw["license_evidence"]["status"] == "declared_by_source_consistent"
+        assert raw["declared_by_source"]["status"] == "declared_unverified"
+        assert raw["verification"]["status"] == "partially_verified"
+        assert raw["ingestion"]["pinned"] is True
+    assert catalog["DS-06"].raw["license_evidence"]["review_required"] is True
+    assert catalog["DS-04"].raw["spanish_filtering"]["status"] == "pending"
+    assert catalog["DS-06"].raw["spanish_filtering"]["status"] == "pending"
+    assert catalog["DS-06"].raw["writing_origin_expected"] == "synthetic"
+    assert catalog["DS-04"].raw["writing_origin_expected"] == "human"
 
 
-@pytest.mark.parametrize("dataset_id", ["DS-02", "DS-03", "DS-04", "DS-06"])
-def test_shipped_catalog_is_not_pinned_so_ingest_is_blocked(dataset_id: str) -> None:
+@pytest.mark.parametrize("dataset_id", sorted(IMPORTED))
+def test_catalog_records_the_imported_quantities_and_manifest_hash(dataset_id: str) -> None:
+    expected = IMPORTED[dataset_id]
+    raw = load_catalog(CATALOG_PATH)[dataset_id].raw
+    ingestion, hashes = raw["ingestion"], raw["hashes"]
+    assert ingestion["status"] == "imported" and ingestion["outcome"] == "succeeded"
+    assert ingestion["run_id"] == expected["run_id"]
+    quantities = ingestion["quantities"]
+    assert quantities["files_total"] == expected["files_total"]
+    assert quantities["files_stored"] == expected["files_stored"]
+    assert quantities["bytes_stored"] == expected["bytes_stored"]
+    assert quantities["skipped_by_reason"] == expected["skipped"]
+    assert quantities["files_skipped"] == sum(expected["skipped"].values())
+    assert quantities["files_total"] == quantities["files_stored"] + quantities["files_skipped"]
+    assert quantities["duplicates"] == 0
+    # hash del manifiesto y URI: sin SAS, con la revision fijada y la ejecucion que lo genero
+    assert hashes["manifest_sha256"] == expected["manifest_sha256"]
+    assert re.fullmatch(r"[0-9a-f]{64}", hashes["manifest_sha256"])
+    revision = PINNED_SHAS[dataset_id]
+    prefix = f"https://stinvoiceagentdevtdgb54.blob.core.windows.net/raw/{dataset_id}/{revision}/"
+    assert hashes["manifest_uri"] == f"{prefix}_provenance/{expected['run_id']}.manifest.json"
+    assert ingestion["original_prefix"] == f"{prefix}original/"
+    for uri in (hashes["manifest_uri"], ingestion["original_prefix"]):
+        assert "?" not in uri and "sig=" not in uri
+
+
+def test_catalog_text_never_carries_personal_contact_data() -> None:
+    text = CATALOG_PATH.read_text(encoding="utf-8")
+    assert not re.search(r"[\w.+-]+@[\w-]+\.[\w.-]+", text)  # ni correos de los autores de la ficha
+    assert not re.search(r"(?i)(sig=|AccountKey=|sv=20)", text)  # ni SAS ni claves en las URI
+
+
+def test_ds02_stays_blocked_until_it_has_a_pinned_export() -> None:
     with pytest.raises(NotPinnedError):
-        require_pinned(load_entry(dataset_id))
+        require_pinned(load_entry("DS-02"))
+
+
+@pytest.mark.parametrize("dataset_id", sorted(PINNED_SHAS))
+def test_shipped_catalog_pins_exact_commit_shas(dataset_id: str) -> None:
+    entry = load_entry(dataset_id)
+    assert entry.revision == PINNED_SHAS[dataset_id]
+    assert require_pinned(entry).revision == PINNED_SHAS[dataset_id]
 
 
 @pytest.mark.parametrize(
@@ -219,19 +314,19 @@ def _with_patterns(head: str, patterns_yaml: str) -> str:
     return head + "      include_patterns:" + patterns_yaml + "\n"
 
 
-def test_shipped_catalog_filters_only_ds04_and_keeps_it_unpinned() -> None:
+def test_shipped_catalog_filters_only_ds04_and_pins_it_to_an_exact_sha() -> None:
     catalog = load_catalog(CATALOG_PATH)
     assert catalog["DS-04"].include_patterns == (
         "README.md",
         ".gitattributes",
         "data/*/L<spa>.*.parquet",
     )
-    assert catalog["DS-04"].revision == "pending_verification"  # sigue sin fijarse
     for dataset_id in ("DS-02", "DS-03", "DS-06"):
         assert catalog[dataset_id].include_patterns == ()
-    # el filtro no acorta la compuerta de pinning: sin SHA no se ingiere
+    # el filtro no sustituye la compuerta de pinning: DS-04 solo se ingiere con SHA exacto
+    assert require_pinned(catalog["DS-04"]).revision == PINNED_SHAS["DS-04"]
     with pytest.raises(NotPinnedError):
-        require_pinned(catalog["DS-04"])
+        require_pinned(load_entry("DS-04", revision="main"))
 
 
 def test_catalog_parses_valid_include_patterns(tmp_path: Path) -> None:

@@ -63,9 +63,9 @@ param budgetContactEmails = []
 
 // --- Runtime (etapa 3) ----------------------------------------------------
 param ingestionImageName = 'invoice-agent-ingest'
-param ingestionImageTag = '0.2.0'
-// Rellenar con el digest real tras publicar la imagen 0.2.0 (fija la imagen inmutable). Mientras
-// este vacio, la etapa 3 referenciaria el tag `0.2.0`, que aun no existe en el ACR.
+param ingestionImageTag = '0.3.0'
+// Rellenar con el digest real tras publicar la imagen 0.3.0 (fija la imagen inmutable). Mientras
+// este vacio, la etapa 3 referenciaria el tag `0.3.0`, que aun no existe en el ACR.
 param ingestionImageDigest = ''
 param jobCpu = '1.0'
 param jobMemory = '2Gi'

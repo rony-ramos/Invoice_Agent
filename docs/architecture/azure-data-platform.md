@@ -1,8 +1,12 @@
 # Plataforma de datos en Azure (dev)
 
-**Estado: preparada, no desplegada.** Existen plantillas Bicep, un pipeline de ingesta y su documentación, validados
-localmente. No hay recursos, roles, secretos ni Resource Providers registrados por este trabajo. El despliegue requiere
-aprobación explícita (Prompt 04).
+**Estado: desplegada en `dev` (etapas 1 a 3 en `rg-invoice-agent-dev`, `northcentralus`), con la imagen de ingesta
+`0.3.0` publicada en el ACR y el Container Apps Job ejecutado en modo `selfcheck`, `plan` e `ingest`.** Los resultados
+de la ingesta de cada dataset (cantidades, hashes y rutas sin SAS) están en
+[`data/catalog/datasets.yaml`](../../data/catalog/datasets.yaml). Siguen **pendientes y sin aplicar**: el candado
+`CanNotDelete` sobre el Storage, el presupuesto (`deployBudget=false`), la carga de secretos en Key Vault y los roles por
+secreto (`assignSecretRoles=false`; DS-02 queda bloqueado por eso). `rg-ronyramos2026-1438` no forma parte de esta
+plataforma y no se modifica.
 
 Implementación: [`infra/bicep`](../../infra/bicep/README.md) · Pipeline: [`data/pipelines`](../../data/pipelines/README.md)
 · Código: [`src/invoice_agent/ingestion`](../../src/invoice_agent/ingestion).
