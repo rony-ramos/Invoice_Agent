@@ -3,9 +3,12 @@
 Agente inteligente para procesar **facturas, recibos y formularios**, tanto
 impresos como manuscritos, y convertirlos en datos estructurados y validados.
 
-> **Estado del proyecto:** estructura inicial. Todavía no hay lógica funcional
-> implementada ni recursos desplegados en Azure. Todo lo descrito como
-> "planificado" es una intención de diseño, no una funcionalidad disponible.
+> **Estado del proyecto:** estructura inicial más la **preparación** de la
+> plataforma de datos: plantillas Bicep y un pipeline de ingesta, probados
+> localmente. **No hay recursos desplegados en Azure ni datasets importados**, y
+> la lógica funcional del agente (OCR, HTR, VLM, decisión) aún no existe. Todo lo
+> descrito como "planificado" es una intención de diseño, no una funcionalidad
+> disponible.
 
 ## Introducción
 
@@ -72,7 +75,8 @@ Detalles en [docs/architecture/README.md](docs/architecture/README.md).
 | Evaluación CER/WER                | `evaluation/`                              | Planificado                   |
 | Experimentos de fine-tuning       | —                                          | Planificado                   |
 | Diffusion Models                  | —                                          | Línea experimental futura     |
-| Infraestructura Azure (Bicep)     | `infra/bicep`                              | Planificado; **no desplegado** |
+| Infraestructura Azure (Bicep)     | `infra/bicep`                              | **Preparado** (valida y pasa *what-if*); **no desplegado** |
+| Pipeline de ingesta de datasets   | `src/invoice_agent/ingestion`, `data/pipelines` | **Preparado** y probado con dobles; **no ejecutado** contra datos reales |
 | Estructura del repositorio y configuración | raíz, `.vscode/`, `.azure/`        | **Implementado**              |
 | Catálogo de datasets y esquemas JSON | `data/catalog`, `data/schemas`          | **Implementado** (borrador)   |
 
@@ -102,18 +106,20 @@ Invoice_Agent/
 ├── data/                             Catálogo, esquemas y pipelines (sin datos)
 ├── evaluation/                       Evaluación CER/WER (planificada)
 ├── tests/                            Pruebas unitarias e integración
-├── infra/                            Infraestructura como código (Bicep, planificada)
+├── infra/                            Infraestructura como código (Bicep, preparada; no desplegada)
+├── requirements/                     Lock con hashes de la imagen de ingesta
+├── Dockerfile                        Imagen del job de ingesta (solo código)
 ├── docs/                             Arquitectura, datasets, desarrollo, operaciones
 └── notebooks/                        Exploración
 ```
 
 ## Preparación del entorno
 
-Requisitos: Python 3.11 o superior y Git. En PowerShell, desde la raíz del
+Requisitos: Python 3.11 o 3.12 (se recomienda 3.12; ver `.python-version`) y Git. En PowerShell, desde la raíz del
 repositorio:
 
 ```powershell
-python -m venv .venv
+py -3.12 -m venv .venv    # o 3.11; evita 3.13+ por ahora
 .\.venv\Scripts\Activate.ps1
 python -m pip install -e ".[dev]"
 Copy-Item .env.example .env
@@ -131,8 +137,9 @@ ruff check .
 pytest
 ```
 
-Aún no hay pruebas, por lo que `pytest` terminará con el código 5 ("no tests
-collected") hasta que se añadan.
+Hay pruebas unitarias del pipeline de ingesta y de la política de seguridad de
+las plantillas Bicep (`tests/unit/ingestion`, `tests/unit/infra`); no usan red,
+Azure ni disco. El extra `dev` incluye las dependencias que necesitan.
 
 ## Colaboración
 

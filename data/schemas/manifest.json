@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "manifest.json",
+  "title": "IngestionManifest",
+  "description": "Manifiesto versionado de una ejecucion de ingestion: procedencia, hashes, limites y secciones de analisis. Lo produce src/invoice_agent/ingestion/manifest.py. Los valores no verificados se declaran como pending_verification, nunca se inventan.",
+  "type": "object",
+  "required": [
+    "manifest_version",
+    "pipeline_version",
+    "run_id",
+    "outcome",
+    "started_utc",
+    "finished_utc",
+    "dataset",
+    "source",
+    "limits",
+    "files",
+    "totals",
+    "notes"
+  ],
+  "properties": {
+    "manifest_version": { "const": 1 },
+    "pipeline_version": { "type": "string", "minLength": 1 },
+    "run_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "outcome": { "enum": ["succeeded", "failed"] },
+    "started_utc": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+    "finished_utc": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+    "dataset": {
+      "type": "object",
+      "required": ["id", "name", "platform", "url", "license", "writing_origin", "language"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^DS-[0-9]{2}$" },
+        "name": { "type": "string" },
+        "platform": { "type": "string" },
+        "url": { "type": "string", "pattern": "^https://" },
+        "license": { "type": "string" },
+        "writing_origin": { "type": "string" },
+        "writing_origin_expected": { "type": ["string", "null"] },
+        "language": { "type": "string" },
+        "annotations": { "type": "object" },
+        "verification_status": { "type": "string" },
+        "limitations": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "source": {
+      "type": "object",
+      "required": ["kind", "revision", "trust_remote_code", "skipped"],
+      "properties": {
+        "kind": { "enum": ["huggingface", "roboflow"] },
+        "url": { "type": "string" },
+        "revision": { "type": ["string", "null"] },
+        "trust_remote_code": { "const": false },
+        "declared_by_source": { "type": "object" },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "reason"],
+            "properties": {
+              "path": { "type": "string" },
+              "reason": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "required": ["max_bytes_per_dataset", "max_file_bytes", "max_files", "allowed_domains"],
+      "properties": {
+        "max_bytes_per_dataset": { "type": "integer", "minimum": 1 },
+        "max_file_bytes": { "type": "integer", "minimum": 1 },
+        "max_files": { "type": "integer", "minimum": 1 },
+        "max_image_pixels": { "type": "integer", "minimum": 1 },
+        "max_image_bytes": { "type": "integer", "minimum": 1 },
+        "allowed_domains": { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+      }
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["role", "path", "blob", "size", "sha256", "md5_b64", "status"],
+        "properties": {
+          "role": { "enum": ["original", "derived"] },
+          "path": { "type": "string", "minLength": 1 },
+          "blob": {
+            "oneOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "required": ["container", "key"],
+                "properties": {
+                  "container": { "enum": ["raw", "curated", "annotations", "artifacts"] },
+                  "key": { "type": "string", "minLength": 1 }
+                }
+              }
+            ]
+          },
+          "size": { "type": ["integer", "null"], "minimum": 0 },
+          "sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+          "md5_b64": { "type": ["string", "null"] },
+          "status": { "enum": ["uploaded", "already_present", "skipped", "rejected"] },
+          "content_type": { "type": "string" },
+          "expected_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "reason": { "type": "string" },
+          "validation": { "type": "object" },
+          "derived_from": { "type": "object" }
+        }
+      }
+    },
+    "totals": {
+      "type": "object",
+      "required": ["files_total", "files_stored", "bytes_stored", "files_skipped"],
+      "properties": {
+        "files_total": { "type": "integer", "minimum": 0 },
+        "files_stored": { "type": "integer", "minimum": 0 },
+        "bytes_stored": { "type": "integer", "minimum": 0 },
+        "files_skipped": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "duplicates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["sha256", "original", "duplicate"],
+        "properties": {
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "original": { "type": "string" },
+          "duplicate": { "type": "string" }
+        }
+      }
+    },
+    "pii": {
+      "type": "object",
+      "required": ["status", "counts", "method"],
+      "properties": {
+        "status": { "enum": ["not_assessed", "none_detected", "detected"] },
+        "counts": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
+        "method": { "type": "string" }
+      }
+    },
+    "error": {
+      "type": "object",
+      "required": ["type", "message"],
+      "properties": {
+        "type": { "type": "string" },
+        "message": { "type": "string" }
+      }
+    },
+    "manifest_blob": {
+      "type": "object",
+      "required": ["container", "key"],
+      "properties": {
+        "container": { "type": "string" },
+        "key": { "type": "string" }
+      }
+    },
+    "notes": { "type": "array", "items": { "type": "string" } }
+  }
+}

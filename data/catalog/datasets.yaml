@@ -10,14 +10,23 @@
 #                         asumirse ningun valor hasta completar la verificacion.
 #   *_expected            Expectativa del equipo inferida del nombre del dataset.
 #                         NO es un hecho verificado.
+#   reported_by_team      Dato comunicado por el equipo y no verificado contra la fuente.
 #   writing_origin        human | synthetic | mixed | pending_verification
 #                         Distingue escritura humana real de escritura sintetica.
+#
+# Bloque `source` (version 2 del catalogo): lo consume el pipeline de ingestion
+# (src/invoice_agent/ingestion). Para ingerir, un Pull Request debe fijar:
+#   - Hugging Face: `source.revision` = SHA de commit exacto (40 hex). Un nombre
+#     de rama o etiqueta NO se acepta.
+#   - Roboflow: `source.version` (entero) y `source.export_format`.
+# Mientras sigan en `pending_verification`, el pipeline solo permite el modo
+# `plan` (metadatos y estimacion de tamano) y rechaza `ingest`.
 #
 # Los IDs conservan la numeracion acordada para el proyecto; los numeros
 # ausentes no forman parte de este catalogo.
 # =============================================================================
 
-catalog_version: 1
+catalog_version: 2
 status: draft
 
 datasets:
@@ -25,6 +34,12 @@ datasets:
     name: Handwritten Receipts
     platform: Roboflow Universe
     url: https://universe.roboflow.com/shadow-kolqs/handwritten-receipts-5dm3c
+    source:
+      kind: roboflow
+      workspace: shadow-kolqs
+      project: handwritten-receipts-5dm3c
+      version: pending_verification
+      export_format: pending_verification
     role: candidate
     intended_use: Recibos manuscritos para deteccion/lectura (uso previsto por el equipo, por confirmar)
     writing_type: pending_verification
@@ -32,6 +47,7 @@ datasets:
     writing_origin_expected: human
     language: pending_verification
     license: pending_verification
+    version: pending_verification
     size:
       samples: pending_verification
       splits: pending_verification
@@ -39,8 +55,14 @@ datasets:
       type: pending_verification
       transcriptions: pending_verification
     format: pending_verification
+    hashes:
+      status: not_computed
+    limitations:
+      - Licencia, idioma, cantidad de muestras y tipo de anotacion sin verificar.
+      - El contrato de la API de exportacion de Roboflow esta sin verificar; la clave solo se admite por cabecera, nunca en la URL.
     ingestion:
       status: not_imported
+      pinned: false
       storage_target: azure (planificado; sin recursos desplegados)
     verification:
       status: pending_verification
@@ -53,12 +75,18 @@ datasets:
     name: Invoice Extraction Benchmark
     platform: Hugging Face
     url: https://huggingface.co/datasets/drew-ipp/invoice-extraction-benchmark
+    source:
+      kind: huggingface
+      repo_id: drew-ipp/invoice-extraction-benchmark
+      revision: pending_verification
+      contains_python_files: reported_by_team
     role: candidate
     intended_use: Benchmark de extraccion de campos de facturas (uso previsto por el equipo, por confirmar)
     writing_type: pending_verification
     writing_origin: pending_verification
     language: pending_verification
     license: pending_verification
+    version: pending_verification
     size:
       samples: pending_verification
       splits: pending_verification
@@ -66,8 +94,15 @@ datasets:
       type: pending_verification
       transcriptions: pending_verification
     format: pending_verification
+    hashes:
+      status: not_computed
+    limitations:
+      - Licencia, idioma, cantidad de muestras y anotaciones sin verificar.
+      - El equipo reporta archivos Python en el repositorio (sin verificar); el pipeline no los ingiere ni los ejecuta (trust_remote_code=False).
+      - Es un benchmark - mantenerlo fuera de entrenamiento y ajuste fino (contenedor `benchmark` reservado a la fase de evaluacion).
     ingestion:
       status: not_imported
+      pinned: false
       storage_target: azure (planificado; sin recursos desplegados)
     verification:
       status: pending_verification
@@ -79,6 +114,10 @@ datasets:
     name: CATMuS/modern
     platform: Hugging Face
     url: https://huggingface.co/datasets/CATMuS/modern
+    source:
+      kind: huggingface
+      repo_id: CATMuS/modern
+      revision: pending_verification
     role: candidate
     intended_use: Texto manuscrito para HTR (TrOCR) (uso previsto por el equipo, por confirmar)
     writing_type: pending_verification
@@ -89,6 +128,7 @@ datasets:
       status: pending
       notes: Filtrado del subconjunto en espanol pendiente; no se ha iniciado.
     license: pending_verification
+    version: pending_verification
     size:
       samples: pending_verification
       splits: pending_verification
@@ -96,8 +136,15 @@ datasets:
       type: pending_verification
       transcriptions: pending_verification
     format: pending_verification
+    hashes:
+      status: not_computed
+    limitations:
+      - Licencia, idiomas, cantidad de muestras y nivel de transcripcion sin verificar.
+      - La clasificacion de idioma del pipeline es heuristica y no certifica el idioma; el filtrado a espanol genera un indice derivado y requiere revision humana.
+      - Los identificadores de escritor pueden no existir o no ser fiables; sin ellos el riesgo de fuga entre particiones es `unknown`.
     ingestion:
       status: not_imported
+      pinned: false
       storage_target: azure (planificado; sin recursos desplegados)
     verification:
       status: pending_verification
@@ -110,6 +157,10 @@ datasets:
     name: OpenHand-Synth
     platform: Hugging Face
     url: https://huggingface.co/datasets/to-be/OpenHand-Synth
+    source:
+      kind: huggingface
+      repo_id: to-be/OpenHand-Synth
+      revision: pending_verification
     role: candidate
     intended_use: Escritura manuscrita sintetica para aumento de datos y pruebas de HTR (uso previsto por el equipo, por confirmar)
     writing_type: pending_verification
@@ -120,6 +171,7 @@ datasets:
       status: pending
       notes: Filtrado del subconjunto en espanol pendiente; no se ha iniciado.
     license: pending_verification
+    version: pending_verification
     size:
       samples: pending_verification
       splits: pending_verification
@@ -127,8 +179,15 @@ datasets:
       type: pending_verification
       transcriptions: pending_verification
     format: pending_verification
+    hashes:
+      status: not_computed
+    limitations:
+      - Licencia, idiomas, metodo de generacion y cantidad de muestras sin verificar.
+      - Escritura sintetica - no mezclarla con escritura humana en conjuntos de evaluacion.
+      - La clasificacion de idioma del pipeline es heuristica y no certifica el idioma; el filtrado a espanol requiere revision humana.
     ingestion:
       status: not_imported
+      pinned: false
       storage_target: azure (planificado; sin recursos desplegados)
     verification:
       status: pending_verification

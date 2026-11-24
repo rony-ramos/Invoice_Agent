@@ -9,25 +9,53 @@ description = "Agente inteligente para procesar facturas, recibos y formularios 
 readme = "README.md"
 # Python >= 3.11 sujeto a compatibilidad: antes de fijar versiones, verificar
 # que PaddleOCR/PaddlePaddle, PyTorch y transformers (TrOCR) soporten la version
-# elegida. No se impone un limite superior mientras no se verifique.
+# elegida. El entorno virtual del proyecto y la imagen de contenedor usan Python
+# 3.12 (ver `.python-version`); no usar 3.13+ hasta verificar esa compatibilidad.
 requires-python = ">=3.11"
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
     # Proyecto privado: evita publicarlo por error en un indice publico.
     "Private :: Do Not Upload",
 ]
-# Sin dependencias de ejecucion por ahora: aun no hay logica funcional.
-# Cada dependencia (OCR, HTR, SDKs de Azure, etc.) se anadira junto con el
-# modulo que la use, con su justificacion en el Pull Request.
+# Sin dependencias de ejecucion base: cada dependencia se anade junto con el
+# modulo que la usa, con su justificacion en el Pull Request. El pipeline de
+# ingestion declara las suyas en el extra `ingestion`.
 dependencies = []
 
 [project.optional-dependencies]
-# Herramientas minimas de desarrollo: lint/formato (Ruff) y pruebas (Pytest).
+# Pipeline de ingestion (se instala en la imagen del Container Apps Job).
+# Justificacion de cada dependencia:
+#   azure-storage-blob  cliente de Blob (stage_block/commit con Content-MD5 y If-None-Match).
+#   azure-identity      Managed Identity (Entra ID); sin claves ni SAS.
+#   requests            descarga HTTPS en streaming con verificacion TLS (verify=True).
+#   PyYAML              lectura del catalogo data/catalog/datasets.yaml (safe_load).
+#   Pillow              validacion de imagenes y proteccion contra decompression bombs.
+ingestion = [
+    "azure-storage-blob>=12.19",
+    "azure-identity>=1.16",
+    "requests>=2.32",
+    "PyYAML>=6.0",
+    "Pillow>=10.3",
+]
+# Herramientas de desarrollo: lint/seguridad (Ruff, reglas S), pruebas (Pytest),
+# validacion de esquemas (jsonschema) y auditoria de dependencias (pip-audit).
+# Incluye las dependencias del extra `ingestion` para poder ejecutar sus pruebas.
 dev = [
     "ruff>=0.6",
     "pytest>=8.0",
+    "jsonschema>=4.21",
+    "pip-audit>=2.7",
+    "azure-storage-blob>=12.19",
+    "azure-identity>=1.16",
+    "requests>=2.32",
+    "PyYAML>=6.0",
+    "Pillow>=10.3",
 ]
+
+[project.scripts]
+invoice-agent-ingest = "invoice_agent.ingestion.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -39,8 +67,13 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 # E/W: estilo pycodestyle, F: errores pyflakes, I: orden de imports,
-# B: bugs comunes (bugbear), UP: modernizacion de sintaxis.
-select = ["E", "W", "F", "I", "B", "UP"]
+# B: bugs comunes (bugbear), UP: modernizacion de sintaxis,
+# S: seguridad (equivalente a bandit).
+select = ["E", "W", "F", "I", "B", "UP", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+# En pruebas son normales los `assert` y los valores "secretos" ficticios.
+"tests/**" = ["S101", "S105", "S106", "S108"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

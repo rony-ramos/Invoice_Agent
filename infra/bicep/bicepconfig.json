@@ -1,0 +1,31 @@
+{
+  "analyzers": {
+    "core": {
+      "enabled": true,
+      "verbose": false,
+      "rules": {
+        "no-hardcoded-env-urls": { "level": "error" },
+        "outputs-should-not-contain-secrets": { "level": "error" },
+        "secure-parameter-default": { "level": "error" },
+        "secure-secrets-in-params": { "level": "error" },
+        "use-secure-value-for-secure-inputs": { "level": "error" },
+        "secure-params-in-nested-deployments": { "level": "error" },
+        "protect-commandtoexecute-secrets": { "level": "error" },
+        "adminusername-should-not-be-literal": { "level": "error" },
+        "no-hardcoded-location": { "level": "error" },
+        "explicit-values-for-loc-params": { "level": "error" },
+        "use-stable-resource-identifiers": { "level": "warning" },
+        "use-recent-api-versions": { "level": "warning" },
+        "no-unused-params": { "level": "error" },
+        "no-unused-vars": { "level": "error" },
+        "no-unused-existing-resources": { "level": "error" },
+        "no-unnecessary-dependson": { "level": "warning" },
+        "prefer-interpolation": { "level": "warning" },
+        "simplify-interpolation": { "level": "warning" },
+        "use-parent-property": { "level": "warning" },
+        "use-resource-symbol-reference": { "level": "warning" },
+        "no-deployments-resources": { "level": "warning" }
+      }
+    }
+  }
+}

@@ -2,15 +2,21 @@
 
 Infraestructura como código para la plataforma Azure de Invoice Agent.
 
-**Estado: planificado. No hay recursos de Azure creados ni plantillas
-desplegadas.** Este repositorio solo contiene la estructura de carpetas.
+**Estado: preparada, NO desplegada.** Las plantillas Bicep compilan, pasan el
+linter y su *what-if* (solo lectura) es correcto, pero no se ha creado ningún
+recurso, rol, secreto ni se ha registrado ningún Resource Provider. El
+despliegue requiere aprobación explícita.
 
-- [`bicep/`](bicep/README.md): plantillas Bicep (módulos y entornos).
+- [`bicep/`](bicep/README.md): plantillas, parámetros, etapas, comandos de
+  despliegue propuestos, reversión y costos.
+- Diseño y decisiones: [docs/architecture/azure-data-platform.md](../docs/architecture/azure-data-platform.md).
 
 ## Reglas
 
 - Ninguna plantilla debe contener secretos, claves ni cadenas de conexión.
-- Los archivos de parámetros locales (`*.local.json`, `*.local.bicepparam`) y
-  el estado de herramientas (`*.tfstate`) están excluidos de Git.
-- Los despliegues se hacen solo tras revisión en Pull Request y no forman
-  parte de la etapa de inicialización del repositorio.
+- Los valores personales o sensibles (correos del presupuesto, identificadores
+  de personas, IPs administrativas) van en archivos locales
+  (`*.local.json`, `*.local.bicepparam`), excluidos de Git junto con el estado
+  de herramientas (`*.tfstate`).
+- Los despliegues se hacen solo tras revisión en Pull Request y aprobación
+  explícita.
