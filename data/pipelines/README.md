@@ -2,8 +2,8 @@
 
 Documentación de los pipelines de datos.
 
-> **Estado: implementado y probado localmente; NO desplegado ni ejecutado contra datos reales.** No se ha importado ningún dataset.
-> El código está en [`src/invoice_agent/ingestion`](../../src/invoice_agent/ingestion) y se ejecutará como **Azure Container Apps Job**
+> **Estado: desplegado en `dev` como Azure Container Apps Job; solo se ha ejecutado `selfcheck` y `plan` (DS-04).** No se ha importado ningún dataset.
+> El código está en [`src/invoice_agent/ingestion`](../../src/invoice_agent/ingestion)
 > (ver [docs/architecture/azure-data-platform.md](../../docs/architecture/azure-data-platform.md)).
 
 ## 1. Ingesta
@@ -15,7 +15,7 @@ Descarga controlada de los datasets del catálogo ([`../catalog/datasets.yaml`](
 
 | Modo     | Qué hace                                                                                                       |
 | -------- | -------------------------------------------------------------------------------------------------------------- |
-| `selfcheck` | Valida la configuración del entorno (sin red). Es el comando por defecto de la imagen.                       |
+| `selfcheck` | Valida la configuración del entorno (sin red ni escrituras). Es el `CMD` por defecto de la imagen: **una ejecución del job sin argumentos solo hace esto**. |
 | `plan`   | Consulta **solo metadatos**, estima archivos y bytes y guarda `artifacts/ingestion/<DS>/<run>/plan.json`. Funciona con el catálogo sin fijar. |
 | `ingest` | Descarga y almacena. **Exige** revisión/versión exacta fijada en el catálogo (`NotPinnedError` si no).         |
 
@@ -24,7 +24,34 @@ python -m invoice_agent.ingestion plan   --dataset DS-04
 python -m invoice_agent.ingestion ingest --dataset DS-04
 ```
 
-El job usa `INGEST_MODE=plan` por defecto. El dataset llega por `--dataset` o `INGEST_DATASET_ID`.
+**Qué se ejecuta por defecto.** La imagen declara `CMD ["selfcheck"]` y el job de Azure no define `INGEST_MODE`, `command` ni `args`:
+iniciarlo sin argumentos solo valida la configuración. `plan` e `ingest` se piden de forma **explícita**. El dataset llega por
+`--dataset` (ejecución local) o por la variable `INGEST_DATASET_ID`. `INGEST_MODE` solo se consulta cuando no hay subcomando
+(p. ej. una ejecución local sin argumentos).
+
+**En Azure** (`az containerapp job start`) el dataset va **por entorno**, porque el CLI de `az` no admite `--dataset` dentro de `--args`:
+
+```powershell
+$cfg  = az containerapp job show -g rg-invoice-agent-dev -n caj-invoice-agent-ingest-dev --query "properties.template.containers[0]" -o json | ConvertFrom-Json
+$vars = @($cfg.env | ForEach-Object { "$($_.name)=$($_.value)" }) + 'INGEST_DATASET_ID=DS-04'
+az containerapp job start -g rg-invoice-agent-dev -n caj-invoice-agent-ingest-dev --container-name $cfg.name --image $cfg.image --args plan --env-vars @vars
+```
+
+Cambia `--args plan` por `--args ingest` solo cuando el catálogo tenga fijada la revisión. Detalle y límites del procedimiento en
+[infra/bicep/README.md](../../infra/bicep/README.md#operar-el-job).
+
+### Selección de archivos por dataset (`include_patterns`)
+
+`source.include_patterns` (opcional, solo Hugging Face) es una lista de *globs* sobre la ruta remota. Si existe, **solo** los
+archivos que coinciden se ingieren; el resto queda registrado como `skipped` con razón `excluded_by_filter` (no se descarga).
+
+- `*` = cualquier cadena dentro de un segmento (no cruza `/`); `?` = un carácter; `**` = cero o más segmentos y solo como
+  segmento completo. Todo lo demás es literal (incluidos `<` y `>`). No se admiten `[ ]`, `{ }` ni `\`; un patrón inválido o una
+  lista vacía detienen la carga del catálogo (nunca se ignoran). En Roboflow no se admite.
+- El emparejamiento no usa expresiones regulares (sin riesgo de *backtracking* catastrófico) y distingue mayúsculas.
+- Ejemplo (DS-04, `CATMuS/modern`): `data/*/L<spa>.*.parquet` incluye los shards en español y excluye `L<fra>`, `L<eng>`, etc.
+  Selecciona por **nombre**; no verifica el idioma del contenido.
+- Los archivos de código (`.py`, `.sh`, …) nunca se ingieren, aunque coincidan con un patrón.
 
 ### Flujo seguro de un dataset
 
@@ -46,6 +73,14 @@ artifacts/   ingestion/<DS>/<run>/plan.json | manifest.partial.json
 ```
 
 `benchmark` no recibe escrituras de la ingesta.
+
+**Nombres remotos con `<` y `>`** (p. ej. `data/train/L<spa>.C<18>.T<handwritten>.nobs_Araucania.H<cd859>.Part<0>.parquet` en
+CATMuS): se aceptan **solo** al validar el listado remoto de Hugging Face, manteniendo el resto de controles (`/`, `\`, `..`, `.`,
+NUL, controles, letras de unidad, espacios o punto final, longitud). La URL de descarga usa el nombre original codificado por
+segmento (`quote(parte, safe="")`: `<` → `%3C`, `>` → `%3E`). La **clave de Blob** nunca contiene `<` ni `>`: se sustituyen por `_`
+(`L<spa>` → `L_spa_`) y el resultado se vuelve a validar con las reglas estrictas. Como la sustitución no es inyectiva, si dos
+nombres remotos acaban en la misma clave el plan **falla** (`SecurityError`) en lugar de ocultar un archivo. En el manifiesto,
+`files[].path` es el nombre saneado (el del Blob) y `files[].source_path` conserva el nombre remoto original.
 
 ### Controles
 
@@ -91,8 +126,8 @@ se copian del catálogo como `pending_verification`.
 | `AZURE_STORAGE_ACCOUNT_NAME`, `AZURE_CLIENT_ID` | Cuenta y Managed Identity (sin claves)                          |
 | `AZURE_STORAGE_CONTAINER_{RAW,CURATED,ANNOTATIONS,ARTIFACTS}` | Nombres de contenedor                       |
 | `INGEST_ALLOWED_DOMAINS`                        | Allowlist de dominios (obligatoria)                             |
-| `INGEST_MODE`, `INGEST_DATASET_ID`, `INGEST_RUN_ID` | Modo, dataset y identificador de ejecución                  |
-| `INGEST_MAX_BYTES_PER_DATASET`, `INGEST_MAX_FILE_BYTES`, `INGEST_MAX_FILES`, `INGEST_MAX_IMAGE_PIXELS`, `INGEST_MAX_IMAGE_BYTES` | Límites |
+| `INGEST_MODE`, `INGEST_DATASET_ID`, `INGEST_RUN_ID` | Dataset e identificador de ejecución; `INGEST_MODE` solo aplica sin subcomando y el job de Azure no la define |
+| `INGEST_MAX_BYTES_PER_DATASET`, `INGEST_MAX_FILE_BYTES`, `INGEST_MAX_FILES`, `INGEST_MAX_IMAGE_PIXELS`, `INGEST_MAX_IMAGE_BYTES` | Límites (por defecto: 12 GiB por dataset, 1 GiB por archivo) |
 | `INGEST_CATALOG_PATH`, `INGEST_EXTRACT_ARCHIVES` | Catálogo y extracción de ZIP                                    |
 | `ROBOFLOW_API_KEY`, `HF_TOKEN`                  | Secretos **inyectados desde Key Vault**; nunca en archivos ni argumentos |
 

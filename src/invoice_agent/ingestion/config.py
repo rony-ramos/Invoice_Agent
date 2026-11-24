@@ -21,6 +21,11 @@ FORBIDDEN_ENV_VARS = (
     "AZURE_STORAGE_SAS",
 )
 
+# 12 GiB: DS-06 (OpenHand-Synth) pesa ~8,2 GiB segun el listado de Hugging Face (dato por
+# verificar en `plan`). El tope por archivo sigue en 1 GiB (los shards llegan a ~0,5 GiB).
+DEFAULT_MAX_BYTES_PER_DATASET = 12 * 1024**3
+DEFAULT_MAX_FILE_BYTES = 1024**3
+
 _ACCOUNT = re.compile(r"^[a-z0-9]{3,24}$")
 _CONTAINER = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$")
 _RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -166,8 +171,10 @@ class Settings:
             container_curated=containers["curated"],
             container_annotations=containers["annotations"],
             container_artifacts=containers["artifacts"],
-            max_bytes_per_dataset=positive_int("INGEST_MAX_BYTES_PER_DATASET", 5 * 1024**3),
-            max_file_bytes=positive_int("INGEST_MAX_FILE_BYTES", 1024**3),
+            max_bytes_per_dataset=positive_int(
+                "INGEST_MAX_BYTES_PER_DATASET", DEFAULT_MAX_BYTES_PER_DATASET
+            ),
+            max_file_bytes=positive_int("INGEST_MAX_FILE_BYTES", DEFAULT_MAX_FILE_BYTES),
             max_files=positive_int("INGEST_MAX_FILES", 200_000),
             max_image_pixels=positive_int("INGEST_MAX_IMAGE_PIXELS", 100_000_000),
             max_image_bytes=positive_int("INGEST_MAX_IMAGE_BYTES", 64 * 1024**2),

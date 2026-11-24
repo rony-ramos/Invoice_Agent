@@ -20,7 +20,12 @@ from fakes import (
 from jsonschema import Draft202012Validator
 
 from invoice_agent.ingestion.catalog import load_catalog, require_pinned
-from invoice_agent.ingestion.config import FORBIDDEN_ENV_VARS, Settings
+from invoice_agent.ingestion.config import (
+    DEFAULT_MAX_BYTES_PER_DATASET,
+    DEFAULT_MAX_FILE_BYTES,
+    FORBIDDEN_ENV_VARS,
+    Settings,
+)
 from invoice_agent.ingestion.errors import ConfigError, NotPinnedError
 from invoice_agent.ingestion.manifest import ManifestBuilder, canonical_json
 from invoice_agent.ingestion.pipeline import _dataset_block, _limits, _source_block
@@ -196,6 +201,78 @@ def test_catalog_rejects_duplicate_ids_and_missing_source(tmp_path: Path) -> Non
         load_catalog(_write_catalog(tmp_path, "  - id: DS-09\n    name: x\n"))
 
 
+# --- include_patterns -----------------------------------------------------------
+
+_HF_HEAD = (
+    "  - id: DS-09\n    name: Ok\n    platform: Hugging Face\n"
+    "    url: https://huggingface.co/datasets/o/n\n"
+    "    source:\n      kind: huggingface\n      repo_id: o/n\n"
+)
+_RF_HEAD = (
+    "  - id: DS-08\n    name: Ok\n    platform: Roboflow\n"
+    "    url: https://universe.roboflow.com/w/p\n"
+    "    source:\n      kind: roboflow\n      workspace: w\n      project: p\n"
+)
+
+
+def _with_patterns(head: str, patterns_yaml: str) -> str:
+    return head + "      include_patterns:" + patterns_yaml + "\n"
+
+
+def test_shipped_catalog_filters_only_ds04_and_keeps_it_unpinned() -> None:
+    catalog = load_catalog(CATALOG_PATH)
+    assert catalog["DS-04"].include_patterns == (
+        "README.md",
+        ".gitattributes",
+        "data/*/L<spa>.*.parquet",
+    )
+    assert catalog["DS-04"].revision == "pending_verification"  # sigue sin fijarse
+    for dataset_id in ("DS-02", "DS-03", "DS-06"):
+        assert catalog[dataset_id].include_patterns == ()
+    # el filtro no acorta la compuerta de pinning: sin SHA no se ingiere
+    with pytest.raises(NotPinnedError):
+        require_pinned(catalog["DS-04"])
+
+
+def test_catalog_parses_valid_include_patterns(tmp_path: Path) -> None:
+    body = _with_patterns(_HF_HEAD, '\n        - "README.md"\n        - "data/*/L<spa>.*.parquet"')
+    entry = load_catalog(_write_catalog(tmp_path, body))["DS-09"]
+    assert entry.include_patterns == ("README.md", "data/*/L<spa>.*.parquet")
+    # sin la clave: sin filtro
+    plain = load_catalog(_write_catalog(tmp_path, _HF_HEAD))["DS-09"]
+    assert plain.include_patterns == ()
+
+
+@pytest.mark.parametrize(
+    "patterns_yaml",
+    [
+        " []",  # lista vacia: ambigua (omitir la clave para no filtrar)
+        ' "data/*.parquet"',  # texto suelto en lugar de lista
+        " 7",
+        " {a: b}",
+        '\n        - ""',
+        '\n        - "/abs/x"',
+        '\n        - "../x"',
+        '\n        - "a//b"',
+        '\n        - "a[b]"',
+        '\n        - "a{b,c}"',
+        '\n        - "a**b"',
+        "\n        - 3",
+    ],
+)
+def test_catalog_rejects_malformed_include_patterns(tmp_path: Path, patterns_yaml: str) -> None:
+    with pytest.raises(ConfigError, match="DS-09"):
+        load_catalog(_write_catalog(tmp_path, _with_patterns(_HF_HEAD, patterns_yaml)))
+
+
+def test_catalog_rejects_include_patterns_on_roboflow(tmp_path: Path) -> None:
+    # la entrada de Roboflow es valida sin filtro
+    ok = load_catalog(_write_catalog(tmp_path, _RF_HEAD))
+    assert ok["DS-08"].include_patterns == ()
+    with pytest.raises(ConfigError, match="solo se admite en Hugging Face"):
+        load_catalog(_write_catalog(tmp_path, _with_patterns(_RF_HEAD, '\n        - "x"')))
+
+
 # --- configuracion ----------------------------------------------------------
 
 
@@ -203,8 +280,18 @@ def test_settings_load_defaults_and_derive_account_url() -> None:
     settings = Settings.from_env(BASE_ENV)
     assert settings.storage_account_url == "https://sttestaccount01.blob.core.windows.net"
     assert settings.trust_remote_code is False and settings.include_code_files is False
-    assert settings.max_bytes_per_dataset == 5 * 1024**3
+    assert settings.max_bytes_per_dataset == 12 * 1024**3 == DEFAULT_MAX_BYTES_PER_DATASET
+    assert settings.max_bytes_per_dataset == 12_884_901_888
+    assert settings.max_file_bytes == 1024**3 == DEFAULT_MAX_FILE_BYTES  # por archivo: sin cambios
     assert settings.mode is None and settings.run_id == "run-0001"
+
+
+def test_dataset_cap_can_be_overridden_but_never_to_something_invalid() -> None:
+    lowered = Settings.from_env(make_env(INGEST_MAX_BYTES_PER_DATASET=str(5 * 1024**3)))
+    assert lowered.max_bytes_per_dataset == 5 * 1024**3  # el entorno sigue mandando
+    for bad in ("0", "-1", "abc", "1.5"):
+        with pytest.raises(ConfigError):
+            Settings.from_env(make_env(INGEST_MAX_BYTES_PER_DATASET=bad))
 
 
 @pytest.mark.parametrize("name", FORBIDDEN_ENV_VARS)

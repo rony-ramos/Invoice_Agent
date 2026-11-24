@@ -1,9 +1,13 @@
 """Punto de entrada del Container Apps Job: `python -m invoice_agent.ingestion`.
 
 Subcomandos: `selfcheck` (valida configuracion, sin red), `plan` (metadatos y
-estimacion) e `ingest` (descarga real). Sin subcomando se usa INGEST_MODE
-(por defecto del job: `plan`). El dataset llega por `--dataset` o INGEST_DATASET_ID.
+estimacion) e `ingest` (descarga real). El dataset llega por `--dataset` o INGEST_DATASET_ID.
 Los secretos (ROBOFLOW_API_KEY, HF_TOKEN) solo se leen del entorno; nunca de argumentos.
+
+Que se ejecuta por defecto: la imagen declara `CMD ["selfcheck"]`, asi que una ejecucion del
+job SIN argumentos solo valida la configuracion (sin red ni escrituras). `plan` e `ingest`
+se piden de forma explicita (`--args plan` / `--args ingest`). INGEST_MODE solo se consulta
+cuando NO hay subcomando (p. ej. ejecucion local sin argumentos) y el job no la define.
 """
 
 from __future__ import annotations

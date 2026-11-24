@@ -14,6 +14,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from invoice_agent.ingestion.catalog import DatasetEntry, load_catalog
 from invoice_agent.ingestion.config import Settings
@@ -210,7 +211,34 @@ def hf_api_url(repo: str, revision: str) -> str:
 
 
 def hf_file_url(repo: str, revision: str, path: str) -> str:
-    return f"https://huggingface.co/datasets/{repo}/resolve/{revision}/{path}"
+    """URL de descarga esperada: el nombre ORIGINAL codificado por segmento (`<` -> %3C)."""
+    encoded = "/".join(quote(part, safe="") for part in path.split("/"))
+    return f"https://huggingface.co/datasets/{repo}/resolve/{revision}/{encoded}"
+
+
+def catmus_name(lang: str, split: str = "train", part: int = 0) -> str:
+    """Nombre REMOTO estilo CATMuS/modern: lleva `<` y `>` (p. ej. `L<spa>`)."""
+    return (
+        f"data/{split}/L<{lang}>.C<18>.T<handwritten>.nobs_Araucania.H<cd859>.Part<{part}>.parquet"
+    )
+
+
+def catmus_blob(lang: str, split: str = "train", part: int = 0) -> str:
+    """Ruta de Blob esperada para `catmus_name`: cada `<` y `>` pasa a `_`."""
+    return (
+        f"data/{split}/L_{lang}_.C_18_.T_handwritten_.nobs_Araucania.H_cd859_.Part_{part}_.parquet"
+    )
+
+
+def register_hf_listing(
+    session: FakeSession, repo: str, sizes: dict[str, int], *, revision: str = SHA
+) -> None:
+    """Registra SOLO el listado (nombres y tamanos) de un repo: sin contenido descargable."""
+    siblings = [
+        {"rfilename": path, "size": size, "lfs": {"sha256": "ab" * 32, "size": size}}
+        for path, size in sizes.items()
+    ]
+    session.add_json(hf_api_url(repo, revision), {"sha": revision, "siblings": siblings})
 
 
 def register_hf_dataset(

@@ -118,6 +118,15 @@ datasets:
       kind: huggingface
       repo_id: CATMuS/modern
       revision: pending_verification
+      # Filtro por NOMBRE de archivo (glob seguro sobre la ruta remota; ver filters.py). Solo se
+      # descargan la ficha y los shards cuyo nombre declara espanol (`L<spa>`); el resto del
+      # repositorio queda `skipped` con razon `excluded_by_filter`. Los nombres contienen `<` y
+      # `>`: la clave de Blob los sustituye por `_` y el manifiesto conserva `source_path`.
+      # El filtro NO verifica el idioma del contenido (eso sigue pendiente de revision humana).
+      include_patterns:
+        - "README.md"
+        - ".gitattributes"
+        - "data/*/L<spa>.*.parquet"
     role: candidate
     intended_use: Texto manuscrito para HTR (TrOCR) (uso previsto por el equipo, por confirmar)
     writing_type: pending_verification
@@ -126,7 +135,10 @@ datasets:
     language: pending_verification
     spanish_filtering:
       status: pending
-      notes: Filtrado del subconjunto en espanol pendiente; no se ha iniciado.
+      notes: >-
+        Filtrado del subconjunto en espanol pendiente. La seleccion de archivos por nombre
+        (`include_patterns`, shards `L<spa>`) reduce la descarga; no certifica el idioma del
+        contenido, que sigue sin verificar.
     license: pending_verification
     version: pending_verification
     size:

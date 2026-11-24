@@ -107,6 +107,8 @@ costos fijos previstos son ACR Basic y el almacenamiento; el cómputo solo se fa
    El *lock* se generó en Windows con 3.13, pero se verificó con `docker build` sobre `python:3.12-slim-bookworm` (Linux): `pip install --require-hashes
    --no-deps` instala sin fallos de hashes ni marcadores, y `selfcheck` corre en contenedor con el usuario no-root `10001`. La imagen base está fijada por
    digest en el `Dockerfile`; refrescarlo periódicamente para recibir parches de seguridad.
-9. **Límites iniciales** (5 GiB por dataset, 1 GiB por archivo, 100 M píxeles): conservadores; los tamaños reales siguen pendientes.
+9. **Límites iniciales** (12 GiB por dataset, 1 GiB por archivo, 100 M píxeles): conservadores; los tamaños reales siguen pendientes.
+   El tope por dataset subió de 5 a 12 GiB porque DS-06 pesa ~8,2 GiB según el listado de Hugging Face (dato por verificar con `plan`).
+   DS-04 se acota con `source.include_patterns` (solo los shards `L<spa>` y la ficha) en lugar de descargar todo el repositorio.
 10. **Providers sin registrar**: `Microsoft.KeyVault`, `Microsoft.Network`, `Microsoft.ContainerRegistry`, `Microsoft.OperationalInsights`,
     `Microsoft.Insights` y `Microsoft.App`. Registrarlos es parte del Prompt 04.

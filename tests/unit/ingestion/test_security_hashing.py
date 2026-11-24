@@ -5,18 +5,20 @@ from __future__ import annotations
 import hashlib
 
 import pytest
-from fakes import sha256
+from fakes import SHA, sha256
 
 from invoice_agent.ingestion.errors import ConfigError, SecurityError
 from invoice_agent.ingestion.hashing import StreamDigest, normalize_sha256
 from invoice_agent.ingestion.security import (
     DomainAllowlist,
+    assert_unique_blob_paths,
     build_blob_key,
     parse_domain_list,
     redact_url,
     safe_relative_path,
     safe_segment,
     sanitize_text,
+    to_blob_relative_path,
 )
 
 ALLOW = DomainAllowlist(["huggingface.co", "*.hf.co", "api.roboflow.com"])
@@ -107,6 +109,82 @@ def test_build_blob_key_joins_and_limits_length() -> None:
         build_blob_key(["a"], "/".join(["x" * 200] * 6))
     with pytest.raises(SecurityError):
         build_blob_key(["a", ".."], "b")
+
+
+# --- nombres remotos con `<` y `>` (CATMuS) -----------------------------------------
+
+CATMUS = "data/train/L<spa>.C<18>.T<handwritten>.nobs_Araucania.H<cd859>.Part<0>.parquet"
+CATMUS_BLOB = "data/train/L_spa_.C_18_.T_handwritten_.nobs_Araucania.H_cd859_.Part_0_.parquet"
+
+
+def test_angle_brackets_are_rejected_by_default_and_allowed_only_for_remote_names() -> None:
+    with pytest.raises(SecurityError):
+        safe_relative_path(CATMUS)  # por defecto sigue siendo estricto
+    with pytest.raises(SecurityError):
+        safe_segment("L<spa>")
+    with pytest.raises(SecurityError):
+        safe_segment("a>b")
+    parts = safe_relative_path(CATMUS, allow_angle_brackets=True)
+    assert parts[:2] == ("data", "train") and parts[-1].startswith("L<spa>.C<18>")
+    assert safe_segment("L<spa>", allow_angle_brackets=True) == "L<spa>"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../x<a>",
+        "a/../b<c>",
+        "a/./b<c>",
+        "/abs<a>",
+        "a\\b<c>",
+        "a//b<c>",
+        "a/<b>/",
+        "a\x00<b>",
+        "a\x1f<b>",
+        "a\x7f<b>",
+        "C:/x<a>",
+        "C:x<a>",
+        "a/b<c> ",
+        " a/b<c>",
+        "a/b<c>.",
+        "a/b<c>:stream",
+        'a/b<"c">',
+        "a/b<c>|d",
+        "a/b<c>*",
+        "x" * 300 + "<a>",
+        "<a>/" * 400,
+    ],
+)
+def test_remote_mode_keeps_every_other_path_protection(path: str) -> None:
+    with pytest.raises(SecurityError):
+        safe_relative_path(path, allow_angle_brackets=True)
+
+
+def test_blob_path_replaces_angle_brackets_deterministically() -> None:
+    assert to_blob_relative_path(CATMUS) == CATMUS_BLOB
+    assert to_blob_relative_path(CATMUS) == to_blob_relative_path(CATMUS)
+    assert to_blob_relative_path("plain/name.png") == "plain/name.png"  # sin cambios si no hay
+    assert "<" not in to_blob_relative_path(CATMUS) and ">" not in to_blob_relative_path(CATMUS)
+    assert safe_relative_path(to_blob_relative_path(CATMUS))  # pasa las reglas ESTRICTAS
+
+
+def test_blob_keys_never_accept_angle_brackets_even_after_the_remote_relaxation() -> None:
+    key = build_blob_key(["DS-04", SHA, "original"], to_blob_relative_path(CATMUS))
+    assert key == f"DS-04/{SHA}/original/{CATMUS_BLOB}"
+    with pytest.raises(SecurityError):
+        build_blob_key(["DS-04", SHA, "original"], CATMUS)
+    with pytest.raises(SecurityError):
+        build_blob_key(["DS-04", "<x>"], "a.png")
+    with pytest.raises(SecurityError):
+        to_blob_relative_path("../a<b>")  # el saneado no vuelve segura una ruta hostil
+
+
+def test_sanitized_blob_path_collisions_are_detected() -> None:
+    assert_unique_blob_paths([("L<spa>.p", "L_spa_.p"), ("L<fra>.p", "L_fra_.p")])
+    with pytest.raises(SecurityError, match="colision"):
+        assert_unique_blob_paths([("L<spa>.p", "L_spa_.p"), ("L_spa_.p", "L_spa_.p")])
+    with pytest.raises(SecurityError, match="colision"):
+        assert_unique_blob_paths([("a<b>", "a_b_"), ("a>b<", "a_b_")])
 
 
 def test_redact_url_drops_query_credentials_and_fragment() -> None:

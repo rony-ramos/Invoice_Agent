@@ -6,15 +6,23 @@ import pytest
 from fakes import (
     SHA,
     FakeSession,
+    catmus_blob,
+    catmus_name,
     hf_api_url,
     hf_file_url,
     load_entry,
     make_client,
     register_hf_dataset,
+    register_hf_listing,
     sha256,
 )
 
-from invoice_agent.ingestion.errors import ConfigError, NotPinnedError, SourceError
+from invoice_agent.ingestion.errors import (
+    ConfigError,
+    NotPinnedError,
+    SecurityError,
+    SourceError,
+)
 from invoice_agent.ingestion.sources.huggingface import HuggingFaceSource
 from invoice_agent.ingestion.sources.roboflow import RoboflowSource
 
@@ -78,6 +86,144 @@ def test_hostile_paths_from_the_listing_are_skipped() -> None:
     assert [f.path for f in plan.files] == ["fine.txt"]
     assert len(plan.skipped) == 5
     assert {s["reason"] for s in plan.skipped} <= {"unsafe_path", "entrada_ilegible"}
+
+
+# --- nombres remotos con `<`/`>` y `include_patterns` (caso CATMuS) -----------------
+
+MIB = 1024**2
+
+
+def _ds04(**overrides):
+    return load_entry("DS-04", revision=SHA, **overrides)
+
+
+def test_remote_names_with_angle_brackets_get_encoded_urls_and_sanitized_blob_paths() -> None:
+    entry = _ds04(include_patterns=())  # sin filtro: solo se prueba el manejo del nombre
+    session = FakeSession()
+    register_hf_listing(session, entry.repo_id, {catmus_name("spa"): 7, "README.md": 3})
+    plan = HuggingFaceSource(make_client(session)).plan(entry)
+
+    assert plan.skipped == []
+    by_path = {f.path: f for f in plan.files}
+    shard = by_path[catmus_blob("spa")]
+    assert shard.source_path == catmus_name("spa")  # el nombre original queda registrado
+    assert "<" not in shard.path and ">" not in shard.path  # la clave del Blob es estricta
+    assert shard.url == hf_file_url(entry.repo_id, SHA, catmus_name("spa"))
+    assert "%3C" in shard.url and "%3E" in shard.url
+    assert "<" not in shard.url and ">" not in shard.url  # la URL lleva el nombre codificado
+    assert shard.url.startswith(f"https://huggingface.co/datasets/{entry.repo_id}/resolve/{SHA}/")
+    assert by_path["README.md"].kind == "card" and by_path["README.md"].source_path == "README.md"
+    assert session.urls == [hf_api_url(entry.repo_id, SHA)]  # solo el listado: nada descargado
+
+
+def test_include_patterns_select_only_the_spanish_shards_and_the_card() -> None:
+    entry = _ds04()  # `include_patterns` del catalogo entregado
+    assert entry.include_patterns  # el catalogo realmente filtra DS-04
+    session = FakeSession()
+    register_hf_listing(
+        session,
+        entry.repo_id,
+        {
+            "README.md": MIB,
+            ".gitattributes": 1024,
+            catmus_name("spa", "train", 0): 300 * MIB,
+            catmus_name("spa", "validation", 0): 20 * MIB,
+            catmus_name("fra", "train", 0): 900 * MIB,
+            catmus_name("eng", "train", 0): 800 * MIB,
+            "loader.py": 10,
+            "docs/notes.md": 5,
+        },
+    )
+    plan = HuggingFaceSource(make_client(session)).plan(entry)
+
+    assert sorted(f.source_path for f in plan.files) == sorted(
+        [
+            "README.md",
+            ".gitattributes",
+            catmus_name("spa", "train", 0),
+            catmus_name("spa", "validation", 0),
+        ]
+    )
+    assert plan.total_bytes == MIB + 1024 + 300 * MIB + 20 * MIB
+    skipped = {s["path"]: s["reason"] for s in plan.skipped}
+    assert skipped == {
+        catmus_name("fra", "train", 0): "excluded_by_filter",
+        catmus_name("eng", "train", 0): "excluded_by_filter",
+        "loader.py": "excluded_by_filter",
+        "docs/notes.md": "excluded_by_filter",
+    }
+    assert any("4 archivos incluidos, 4 excluidos" in note for note in plan.notes)
+    assert session.urls == [hf_api_url(entry.repo_id, SHA)]
+
+
+def test_patterns_match_the_remote_name_not_the_sanitized_blob_path() -> None:
+    entry = _ds04(include_patterns=("data/*/L_spa_.*.parquet",))  # patron sobre el nombre saneado
+    session = FakeSession()
+    register_hf_listing(session, entry.repo_id, {catmus_name("spa"): 1})
+    plan = HuggingFaceSource(make_client(session)).plan(entry)
+    assert plan.files == []
+    assert [s["reason"] for s in plan.skipped] == ["excluded_by_filter"]
+
+
+def test_a_catch_all_pattern_still_never_ingests_executable_code() -> None:
+    entry = _ds04(include_patterns=("**",))
+    session = FakeSession()
+    register_hf_listing(session, entry.repo_id, {"loader.py": 1, "x/run.sh": 1, "ok.parquet": 1})
+    plan = HuggingFaceSource(make_client(session)).plan(entry)
+    assert [f.path for f in plan.files] == ["ok.parquet"]
+    assert {s["path"]: s["reason"] for s in plan.skipped} == {
+        "loader.py": "executable_code_not_ingested",
+        "x/run.sh": "executable_code_not_ingested",
+    }
+
+
+def test_without_include_patterns_nothing_is_excluded_by_filter() -> None:
+    plan, _ = _hf_plan({"a.bin": b"1", "b/c.bin": b"2"})
+    assert len(plan.files) == 2
+    assert all(s["reason"] != "excluded_by_filter" for s in plan.skipped)
+    assert not any("include_patterns" in note for note in plan.notes)
+
+
+def test_sanitized_blob_key_collisions_fail_closed() -> None:
+    entry = _ds04(include_patterns=())
+    for first, second in [("L<spa>.p", "L_spa_.p"), ("a<b>.bin", "a>b<.bin")]:
+        session = FakeSession()
+        register_hf_listing(session, entry.repo_id, {first: 1, second: 2})
+        with pytest.raises(SecurityError, match="colision"):
+            HuggingFaceSource(make_client(session)).plan(entry)
+
+
+def test_a_collision_with_a_file_excluded_by_the_filter_is_not_an_error() -> None:
+    entry = _ds04(include_patterns=("L<spa>.p",))
+    session = FakeSession()
+    register_hf_listing(session, entry.repo_id, {"L<spa>.p": 1, "L_spa_.p": 2})
+    plan = HuggingFaceSource(make_client(session)).plan(entry)
+    assert [(f.path, f.source_path) for f in plan.files] == [("L_spa_.p", "L<spa>.p")]
+    assert [(s["path"], s["reason"]) for s in plan.skipped] == [("L_spa_.p", "excluded_by_filter")]
+
+
+def test_hostile_names_with_angle_brackets_are_still_skipped_as_unsafe() -> None:
+    entry = _ds04(include_patterns=())
+    session = FakeSession()
+    register_hf_listing(
+        session,
+        entry.repo_id,
+        {
+            "../x<a>.bin": 1,
+            "a/../b<c>.bin": 1,
+            "/abs<a>.bin": 1,
+            "a\\b<c>.bin": 1,
+            "a//b<c>.bin": 1,
+            "a\x00<b>.bin": 1,
+            "C:/x<a>.bin": 1,
+            "a/b<c>.": 1,
+            "ok<1>.bin": 1,
+        },
+    )
+    plan = HuggingFaceSource(make_client(session)).plan(entry)
+    assert [(f.path, f.source_path) for f in plan.files] == [("ok_1_.bin", "ok<1>.bin")]
+    assert len(plan.skipped) == 8
+    assert {s["reason"] for s in plan.skipped} == {"unsafe_path"}
 
 
 def test_dataset_card_text_is_untrusted_data_only() -> None:

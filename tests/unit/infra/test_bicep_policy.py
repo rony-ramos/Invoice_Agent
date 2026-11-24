@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from invoice_agent.ingestion.config import DEFAULT_MAX_BYTES_PER_DATASET, DEFAULT_MAX_FILE_BYTES
+
 BICEP = Path(__file__).resolve().parents[3] / "infra" / "bicep"
 MODULES = BICEP / "modules"
 ALL_FILES = sorted(
@@ -156,7 +158,9 @@ def test_runtime_is_a_manual_job_with_managed_identity_and_no_shared_keys() -> N
     assert "UserAssigned" in CONTAINER_APPS
     assert "replicaRetryLimit: 0" in CONTAINER_APPS
     assert "keyVaultUrl" in CONTAINER_APPS  # los secretos se resuelven por referencia a Key Vault
-    assert "'INGEST_MODE'" in CONTAINER_APPS
+    # El modo NO se define en el job: el Dockerfile ya trae `CMD ["selfcheck"]` y un `INGEST_MODE`
+    # aqui seria letra muerta (el subcomando siempre gana). `plan`/`ingest` se piden con `--args`.
+    assert "INGEST_MODE" not in CONTAINER_APPS
     assert "allowSharedKeyAccess: true" not in STORAGE
     assert "adminUserEnabled: false" in _code(MODULES / "registry.bicep")
     assert "enableRbacAuthorization: true" in _code(MODULES / "keyvault.bicep")
@@ -188,6 +192,44 @@ def test_container_apps_subnet_is_a_24_inside_the_vnet() -> None:
     assert network.prefixlen == 24  # /27 es el minimo, pero la subnet no se puede redimensionar
     assert network.subnet_of(parent)
     assert "param acaSubnetPrefix string = '10.40.0.0/24'" in MAIN
+
+
+def test_job_default_execution_is_the_safe_selfcheck_and_not_overridden_in_bicep() -> None:
+    dockerfile = _text(BICEP.parents[1] / "Dockerfile")
+    entrypoint = r'^ENTRYPOINT \["python", "-m", "invoice_agent\.ingestion"\]$'
+    assert re.search(entrypoint, dockerfile, re.M)
+    assert re.search(r'^CMD \["selfcheck"\]$', dockerfile, re.M)
+    # Bicep no fija `command`/`args`: la ejecucion por defecto es el CMD de la imagen (selfcheck).
+    assert not re.search(r"^\s*(command|args)\s*:", CONTAINER_APPS, re.M)
+    # `plan` e `ingest` se piden de forma explicita al iniciar el job, y asi esta documentado.
+    readme = _text(BICEP / "README.md")
+    for needle in ("az containerapp job start", "--args plan", "INGEST_DATASET_ID"):
+        assert needle in readme, needle
+    pipeline_doc = _text(BICEP.parents[1] / "data" / "pipelines" / "README.md")
+    assert "selfcheck" in pipeline_doc and "--args" in pipeline_doc
+
+
+def test_dataset_size_cap_is_12_gib_everywhere_and_per_file_cap_stays_at_1_gib() -> None:
+    twelve_gib, one_gib = str(12 * 1024**3), str(1024**3)
+    assert twelve_gib == "12884901888" and one_gib == "1073741824"
+    param = _code(BICEP / "environments/dev/main.bicepparam")
+    assert f"param maxBytesPerDataset string = '{twelve_gib}'" in MAIN
+    assert f"param maxFileBytes string = '{one_gib}'" in MAIN
+    assert f"param maxBytesPerDataset = '{twelve_gib}'" in param
+    assert f"param maxFileBytes = '{one_gib}'" in param
+    assert "5368709120" not in MAIN + param  # el tope anterior (5 GiB) ya no aparece
+    # el codigo Python y la plantilla deben coincidir
+    assert str(DEFAULT_MAX_BYTES_PER_DATASET) == twelve_gib
+    assert str(DEFAULT_MAX_FILE_BYTES) == one_gib
+
+
+def test_image_tag_is_proposed_as_0_2_0_with_no_digest_until_it_is_published() -> None:
+    param = _text(BICEP / "environments/dev/main.bicepparam")
+    assert "param ingestionImageTag = '0.2.0'" in param
+    assert "param ingestionImageDigest = ''" in param  # se fija tras la publicacion aprobada
+    assert "param ingestionImageTag string = '0.2.0'" in MAIN
+    assert "param ingestionImageDigest string = ''" in MAIN
+    assert not re.search(r"sha256:[0-9a-f]{64}", param)  # ningun digest versionado
 
 
 def test_development_defaults_match_the_approved_design() -> None:
