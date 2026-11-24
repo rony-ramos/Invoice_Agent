@@ -26,7 +26,9 @@ param deploymentStage = 1
 
 // --- Red (Opcion A) -------------------------------------------------------
 param vnetAddressPrefix = '10.40.0.0/16'
-param acaSubnetPrefix = '10.40.0.0/27'
+// /24: el minimo admitido es /27, pero Container Apps no permite redimensionar la
+// subnet de un entorno ya creado; el espacio adicional no tiene costo.
+param acaSubnetPrefix = '10.40.0.0/24'
 
 // --- Storage --------------------------------------------------------------
 // IPs administrativas temporales: dejar vacio y anadir solo en main.local.

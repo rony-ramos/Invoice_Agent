@@ -42,6 +42,11 @@ El parámetro acumulativo `deploymentStage` evita desplegar recursos que depende
 *What-if* de referencia (solo creaciones, sin modificar nada): etapa 1 → 15 recursos; etapa 2 → +5 asignaciones
 (4 contenedores + `AcrPull`); etapa 3 → +3 (entorno, job y diagnóstico del entorno).
 
+**Validar la etapa 3 antes de cargar `roboflow-api-key`**: si solo se quiere probar el job con los datasets públicos de
+Hugging Face (DS-03, DS-04, DS-06), define `param secretEnvMappings = []` en `main.local.bicepparam`. Así el job no declara
+referencias a secretos de Key Vault (que fallarían si el secreto aún no existe) y no se crean roles por secreto. DS-02
+(Roboflow) no podrá ejecutarse hasta crear el secreto y restaurar el mapeo `ROBOFLOW_API_KEY ← roboflow-api-key`.
+
 ## Parámetros
 
 | Parámetro                          | Valor `dev`                            | Descripción                                                              |
@@ -50,7 +55,7 @@ El parámetro acumulativo `deploymentStage` evita desplegar recursos que depende
 | `environmentName` / `resourceGroupName` | `dev` / `rg-invoice-agent-dev`    | Entorno y Resource Group                                                 |
 | `deploymentStage`                  | `1`                                    | Etapa acumulativa (1, 2 o 3)                                             |
 | `storageAccountName`, `keyVaultName`, `registryName` | ver `main.bicepparam` | Nombres globalmente únicos con sufijo no predecible; **reconfirmar disponibilidad antes de desplegar** |
-| `vnetAddressPrefix` / `acaSubnetPrefix` | `10.40.0.0/16` / `10.40.0.0/27`   | Red (subnet mínima `/27` para Container Apps)                            |
+| `vnetAddressPrefix` / `acaSubnetPrefix` | `10.40.0.0/16` / `10.40.0.0/24`   | Red. La subnet es `/24`: el mínimo admitido es `/27`, pero Container Apps no permite redimensionar la subnet de un entorno existente; el espacio extra no tiene costo |
 | `allowedAdminIps`                  | `[]`                                   | IPs administrativas temporales en el firewall de Storage; usar `main.local.bicepparam` |
 | `blobSoftDeleteDays` / `containerSoftDeleteDays` | `14` / `14`              | Borrado lógico                                                           |
 | `enableContainerImmutability` / `immutabilityRetentionDays` | `false` / `30` | Políticas de retención **desbloqueadas** en `raw` y `benchmark`           |
@@ -128,10 +133,12 @@ fase de despliegue.
    az acr build --registry <acr> --image invoice-agent-ingest:0.1.0 .
    ```
 
-   Si *ACR Tasks* está restringido en la suscripción FreeTrial, usar el método local (requiere Docker en ejecución):
+   Si *ACR Tasks* está restringido en la suscripción FreeTrial, usar el método local (requiere Docker en ejecución).
+   La imagen base ya viene fijada por digest en el `Dockerfile` (`python:3.12-slim-bookworm`); `--build-arg BASE_IMAGE=...`
+   solo hace falta para sustituirla al actualizar parches de seguridad:
 
    ```powershell
-   docker build --build-arg BASE_IMAGE=python:3.12-slim-bookworm@sha256:<digest> -t <acr>.azurecr.io/invoice-agent-ingest:0.1.0 .
+   docker build -t <acr>.azurecr.io/invoice-agent-ingest:0.1.0 .
    az acr login --name <acr>
    docker push <acr>.azurecr.io/invoice-agent-ingest:0.1.0
    ```
@@ -143,7 +150,9 @@ fase de despliegue.
 
 ## Reversión
 
-El modo de despliegue es incremental: bajar `deploymentStage` **no** elimina recursos. Para revertir:
+`az deployment sub create` es **siempre incremental** en ARM: ese comando no tiene `--mode` (el modo `Complete` solo existe a
+nivel de Resource Group), por lo que no se usa `--mode Incremental`. Quitar un recurso de la plantilla o bajar `deploymentStage`
+**no** lo elimina. Para revertir:
 
 - Eliminar solo lo creado por una etapa (job, entorno, asignaciones de rol) con `az containerapp job delete`,
   `az containerapp env delete` y `az role assignment delete`, tras revisar con `az resource list`.

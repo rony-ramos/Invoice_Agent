@@ -20,7 +20,7 @@ param vnetAddressPrefix string
 @description('Nombre de la subnet de Container Apps.')
 param acaSubnetName string
 
-@description('CIDR de la subnet de Container Apps. /27 es el minimo para un entorno de perfiles de carga de trabajo; ampliar (p. ej. /26 o /24) si se anaden perfiles dedicados.')
+@description('CIDR de la subnet de Container Apps. /27 es el minimo para un entorno de perfiles de carga de trabajo, pero la subnet de un entorno existente no se puede redimensionar: se usa /24 (sin costo) para no quedar bloqueado si se anaden perfiles dedicados.')
 param acaSubnetPrefix string
 
 resource vnet 'Microsoft.Network/virtualNetworks@2025-01-01' = {

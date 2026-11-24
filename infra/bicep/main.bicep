@@ -77,8 +77,8 @@ param ingestionIdentityName string = 'id-${workloadName}-ingest-${environmentNam
 @description('Espacio de direcciones de la VNet.')
 param vnetAddressPrefix string = '10.40.0.0/16'
 
-@description('CIDR de la subnet de Container Apps (minimo /27).')
-param acaSubnetPrefix string = '10.40.0.0/27'
+@description('CIDR de la subnet de Container Apps. /24 por defecto: el minimo admitido es /27, pero Container Apps no permite redimensionar la subnet de un entorno existente; el espacio extra no tiene costo.')
+param acaSubnetPrefix string = '10.40.0.0/24'
 
 // ---------------------------------------------------------------------------
 // Storage

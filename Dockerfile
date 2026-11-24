@@ -2,11 +2,16 @@
 #
 # Imagen del Container Apps Job de ingestion (solo codigo; no contiene datos ni secretos).
 #
-# Reproducibilidad: fija la imagen base por digest al construir
+# Reproducibilidad: la imagen base esta fijada por digest (indice multi-arquitectura
+# de python:3.12-slim-bookworm, version 3.12.16, obtenido el 2026-11-24 con
+# `docker buildx imagetools inspect python:3.12-slim-bookworm`). Container Apps ejecuta
+# linux/amd64, cuyo manifiesto es:
+#   sha256:1475c4f5b6bcb7d35e57661d6f5d7429ec4041275633c15f2b49350ac898276d
+# Para actualizar parches de seguridad, repetir el comando, reemplazar el digest, reconstruir y
+# volver a validar (ver infra/bicep/README.md). Tambien se puede sustituir al construir:
 #   docker build --build-arg BASE_IMAGE=python:3.12-slim-bookworm@sha256:<digest> -t <acr>/invoice-agent-ingest:<tag> .
-# (el digest se obtiene con `docker buildx imagetools inspect python:3.12-slim-bookworm`).
 # Las dependencias se instalan SOLO desde el lock con hashes (`--require-hashes`).
-ARG BASE_IMAGE=python:3.12-slim-bookworm
+ARG BASE_IMAGE=python:3.12-slim-bookworm@sha256:b1233897230b2046795042a642dc2a1849774c60469bb57d1a90622b501443a0
 FROM ${BASE_IMAGE}
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
