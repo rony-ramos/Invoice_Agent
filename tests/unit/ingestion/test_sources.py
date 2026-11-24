@@ -243,7 +243,8 @@ def test_unpinned_revision_resolves_main_and_notes_it() -> None:
     session = FakeSession()
     register_hf_dataset(session, REPO, {"a.bin": b"1"})
     session.routes[hf_api_url(REPO, "main")] = session.routes[hf_api_url(REPO, SHA)]
-    plan = HuggingFaceSource(make_client(session)).plan(load_entry("DS-03"))
+    unpinned = load_entry("DS-03", revision="pending_verification")
+    plan = HuggingFaceSource(make_client(session)).plan(unpinned)
     assert plan.revision == SHA
     assert any("no fijada" in note for note in plan.notes)
 

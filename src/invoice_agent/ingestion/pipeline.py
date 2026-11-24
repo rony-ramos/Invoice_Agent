@@ -129,6 +129,32 @@ def _skipped_by_reason(plan: SourcePlan) -> dict[str, int]:
     return dict(sorted(counts.items()))
 
 
+def ingest_summary(manifest: dict[str, Any]) -> dict[str, Any]:
+    """Resumen AGREGADO de una ingestion para el log del job.
+
+    Sin nombres de archivo, contenido ni muestras: solo conteos, el SHA-256 del manifiesto y su
+    ubicacion (sin SAS). Sirve para anotar el catalogo sin leer el Blob desde una estacion.
+    """
+    by_status: dict[str, int] = {}
+    by_reason: dict[str, int] = {}
+    for item in manifest["files"]:
+        label = f"{item['role']}:{item['status']}"
+        by_status[label] = by_status.get(label, 0) + 1
+        if item["status"] in ("skipped", "rejected") and item.get("reason"):
+            reason = sanitize_text(str(item["reason"]).split(":", 1)[0], 60)  # sin detalle libre
+            by_reason[reason] = by_reason.get(reason, 0) + 1
+    source = manifest.get("source", {})
+    return {
+        "outcome": manifest["outcome"],
+        "revision": source.get("revision"),
+        "totals": manifest["totals"],
+        "files_by_role_status": dict(sorted(by_status.items())),
+        "skipped_or_rejected_by_reason": dict(sorted(by_reason.items())),
+        "duplicates": len(manifest.get("duplicates", [])),
+        "manifest_blob": manifest.get("manifest_blob"),
+    }
+
+
 def _content_type(path: str) -> str:
     guessed, _ = mimetypes.guess_type(path)
     return guessed or "application/octet-stream"
@@ -405,7 +431,14 @@ def run_ingest(
             build_blob_key([entry.id, revision, "_provenance"], f"{settings.run_id}.manifest.json"),
         )
         manifest["manifest_blob"] = {"container": manifest_ref.container, "key": manifest_ref.key}
-        _put_json(ctx, manifest_ref, manifest)
+        stored = _put_json(ctx, manifest_ref, manifest)
+        # El hash NO puede estar dentro del propio manifiesto almacenado; se agrega solo a la copia
+        # devuelta para que el job lo registre (y se pueda anotar en el catalogo sin leer el Blob).
+        manifest["manifest_blob"] = {
+            **manifest["manifest_blob"],
+            "sha256": stored["sha256"],
+            "size": stored["size"],
+        }
         return manifest
     except Exception as exc:
         _write_partial_manifest(ctx, entry, builder, exc)

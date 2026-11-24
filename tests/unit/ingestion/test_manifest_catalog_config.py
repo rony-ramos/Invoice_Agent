@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -87,7 +88,8 @@ def test_builder_output_conforms_to_schema_and_totals_are_correct() -> None:
         "files_skipped": 1,
     }
     assert manifest["source"]["trust_remote_code"] is False
-    assert manifest["dataset"]["license"] == "pending_verification"  # no se inventan licencias
+    assert manifest["dataset"]["license"] == "CC-BY-4.0"  # verificada contra la fuente (DS-03)
+    assert manifest["dataset"]["language"] == "pending_verification"  # lo demas no se inventa
 
 
 def test_manifest_is_deterministic_and_sorted() -> None:
@@ -128,24 +130,58 @@ def test_discarded_datasets_never_appear() -> None:
     assert "mmuisd" not in text and "dysgraphia" not in text
 
 
+PINNED_SHAS = {
+    "DS-03": "446bab08662790cb39457792243bff5704373b95",
+    "DS-04": "a23ea5136db7512c1d9ef08698aac8335c3e3be0",
+    "DS-06": "8b5027ab2dc6cc944e0ce7fe37997ce046121e66",
+}
+
+
 def test_catalog_does_not_invent_unverified_facts() -> None:
-    for entry in load_catalog(CATALOG_PATH).values():
+    catalog = load_catalog(CATALOG_PATH)
+    for entry in catalog.values():
         raw = entry.raw
-        for field in ("license", "language", "writing_origin", "version"):
+        # nunca se afirma sin verificar por una persona: idioma, origen de la escritura, version
+        for field in ("language", "writing_origin", "version"):
             assert raw[field] == "pending_verification", (entry.id, field)
         assert raw["hashes"] == {"status": "not_computed"}
-        assert raw["ingestion"]["pinned"] is False
-        assert raw["ingestion"]["status"] == "not_imported"
-    assert load_entry("DS-04").raw["spanish_filtering"]["status"] == "pending"
-    assert load_entry("DS-06").raw["spanish_filtering"]["status"] == "pending"
-    assert load_entry("DS-06").raw["writing_origin_expected"] == "synthetic"
-    assert load_entry("DS-04").raw["writing_origin_expected"] == "human"
+        assert raw["size"] == {"samples": "pending_verification", "splits": "pending_verification"}
+    # DS-02 sigue completamente sin verificar y bloqueado (sin secretos ni IAM en esta fase)
+    ds02 = catalog["DS-02"].raw
+    assert ds02["license"] == "pending_verification"
+    assert ds02["ingestion"]["status"] == "blocked" and ds02["ingestion"]["pinned"] is False
+    assert ds02["ingestion"]["blocked_reason"]
+    # La licencia solo se registra donde hay evidencia de la fuente (y no sustituye revision humana)
+    for dataset_id in PINNED_SHAS:
+        raw = catalog[dataset_id].raw
+        assert raw["license"] == "CC-BY-4.0", dataset_id
+        assert raw["license_evidence"]["status"] == "declared_by_source_consistent"
+        assert raw["declared_by_source"]["status"] == "declared_unverified"
+        assert raw["verification"]["status"] == "partially_verified"
+        assert raw["ingestion"]["pinned"] is True
+    assert catalog["DS-06"].raw["license_evidence"]["review_required"] is True
+    assert catalog["DS-04"].raw["spanish_filtering"]["status"] == "pending"
+    assert catalog["DS-06"].raw["spanish_filtering"]["status"] == "pending"
+    assert catalog["DS-06"].raw["writing_origin_expected"] == "synthetic"
+    assert catalog["DS-04"].raw["writing_origin_expected"] == "human"
 
 
-@pytest.mark.parametrize("dataset_id", ["DS-02", "DS-03", "DS-04", "DS-06"])
-def test_shipped_catalog_is_not_pinned_so_ingest_is_blocked(dataset_id: str) -> None:
+def test_catalog_text_never_carries_personal_contact_data() -> None:
+    text = CATALOG_PATH.read_text(encoding="utf-8")
+    assert not re.search(r"[\w.+-]+@[\w-]+\.[\w.-]+", text)  # ni correos de los autores de la ficha
+    assert not re.search(r"(?i)(sig=|AccountKey=|sv=20)", text)  # ni SAS ni claves en las URI
+
+
+def test_ds02_stays_blocked_until_it_has_a_pinned_export() -> None:
     with pytest.raises(NotPinnedError):
-        require_pinned(load_entry(dataset_id))
+        require_pinned(load_entry("DS-02"))
+
+
+@pytest.mark.parametrize("dataset_id", sorted(PINNED_SHAS))
+def test_shipped_catalog_pins_exact_commit_shas(dataset_id: str) -> None:
+    entry = load_entry(dataset_id)
+    assert entry.revision == PINNED_SHAS[dataset_id]
+    assert require_pinned(entry).revision == PINNED_SHAS[dataset_id]
 
 
 @pytest.mark.parametrize(
@@ -219,19 +255,19 @@ def _with_patterns(head: str, patterns_yaml: str) -> str:
     return head + "      include_patterns:" + patterns_yaml + "\n"
 
 
-def test_shipped_catalog_filters_only_ds04_and_keeps_it_unpinned() -> None:
+def test_shipped_catalog_filters_only_ds04_and_pins_it_to_an_exact_sha() -> None:
     catalog = load_catalog(CATALOG_PATH)
     assert catalog["DS-04"].include_patterns == (
         "README.md",
         ".gitattributes",
         "data/*/L<spa>.*.parquet",
     )
-    assert catalog["DS-04"].revision == "pending_verification"  # sigue sin fijarse
     for dataset_id in ("DS-02", "DS-03", "DS-06"):
         assert catalog[dataset_id].include_patterns == ()
-    # el filtro no acorta la compuerta de pinning: sin SHA no se ingiere
+    # el filtro no sustituye la compuerta de pinning: DS-04 solo se ingiere con SHA exacto
+    assert require_pinned(catalog["DS-04"]).revision == PINNED_SHAS["DS-04"]
     with pytest.raises(NotPinnedError):
-        require_pinned(catalog["DS-04"])
+        require_pinned(load_entry("DS-04", revision="main"))
 
 
 def test_catalog_parses_valid_include_patterns(tmp_path: Path) -> None:

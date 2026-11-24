@@ -65,7 +65,7 @@ referencias a secretos de Key Vault (que fallarían si el secreto aún no existe
 | `logRetentionDays` / `logDailyQuotaGb` | `30` / `'0.1'`                     | Retención y tope diario de ingesta (cadena decimal)                      |
 | `deployBudget` / `budgetAmount` / `budgetStartDate` / `budgetContactEmails` | `false` / `50` / `2026-12-01` / `[]` | Presupuesto opcional; correos solo en `*.local.bicepparam`; la fecha debe ser el primer día de un mes |
 | `dataRoleAssignments`              | `[]`                                   | Roles de datos para personas/grupos (`principalId` en `*.local.bicepparam`) |
-| `ingestionImageName` / `ingestionImageTag` / `ingestionImageDigest` | `invoice-agent-ingest` / `0.2.0` / vacío | Imagen del job; fijar el **digest** tras publicarla (en `main.local.bicepparam`) |
+| `ingestionImageName` / `ingestionImageTag` / `ingestionImageDigest` | `invoice-agent-ingest` / `0.3.0` / vacío | Imagen del job; fijar el **digest** tras publicarla (en `main.local.bicepparam`) |
 | `jobCpu` / `jobMemory` / `jobTimeoutSeconds` | `'1.0'` / `2Gi` / `7200`        | Recursos y límite de tiempo del job                                      |
 | `maxBytesPerDataset` / `maxFileBytes` / `maxImagePixels` | `12 GiB` / `1 GiB` / `100 M` | Límites del pipeline. El tope por dataset subió de 5 a 12 GiB porque DS-06 pesa ~8,2 GiB según el listado de Hugging Face (por verificar con `plan`); el tope por archivo sigue en 1 GiB |
 | `allowedDownloadDomains`           | ver `main.bicepparam`                  | Allowlist de dominios de descarga; **confirmar con la ejecución `plan`** |
@@ -130,7 +130,7 @@ fase de despliegue.
 4. **Imagen** (el job no arranca sin ella):
 
    ```powershell
-   az acr build --registry <acr> --image invoice-agent-ingest:0.2.0 .
+   az acr build --registry <acr> --image invoice-agent-ingest:0.3.0 .
    ```
 
    Si *ACR Tasks* está restringido en la suscripción FreeTrial, usar el método local (requiere Docker en ejecución).
@@ -138,9 +138,9 @@ fase de despliegue.
    solo hace falta para sustituirla al actualizar parches de seguridad:
 
    ```powershell
-   docker build -t <acr>.azurecr.io/invoice-agent-ingest:0.2.0 .
+   docker build -t <acr>.azurecr.io/invoice-agent-ingest:0.3.0 .
    az acr login --name <acr>
-   docker push <acr>.azurecr.io/invoice-agent-ingest:0.2.0
+   docker push <acr>.azurecr.io/invoice-agent-ingest:0.3.0
    ```
 
    Anota el digest resultante en `ingestionImageDigest`.

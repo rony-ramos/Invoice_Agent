@@ -155,7 +155,9 @@
       "required": ["container", "key"],
       "properties": {
         "container": { "type": "string" },
-        "key": { "type": "string" }
+        "key": { "type": "string" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "size": { "type": "integer", "minimum": 0 }
       }
     },
     "notes": { "type": "array", "items": { "type": "string" } }

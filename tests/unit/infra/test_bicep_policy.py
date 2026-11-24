@@ -223,11 +223,12 @@ def test_dataset_size_cap_is_12_gib_everywhere_and_per_file_cap_stays_at_1_gib()
     assert str(DEFAULT_MAX_FILE_BYTES) == one_gib
 
 
-def test_image_tag_is_proposed_as_0_2_0_with_no_digest_until_it_is_published() -> None:
+def test_image_tag_is_proposed_as_0_3_0_with_no_digest_until_it_is_published() -> None:
+    # 0.3.0 lleva el catalogo con los SHA fijados (el catalogo va DENTRO de la imagen)
     param = _text(BICEP / "environments/dev/main.bicepparam")
-    assert "param ingestionImageTag = '0.2.0'" in param
+    assert "param ingestionImageTag = '0.3.0'" in param
     assert "param ingestionImageDigest = ''" in param  # se fija tras la publicacion aprobada
-    assert "param ingestionImageTag string = '0.2.0'" in MAIN
+    assert "param ingestionImageTag string = '0.3.0'" in MAIN
     assert "param ingestionImageDigest string = ''" in MAIN
     assert not re.search(r"sha256:[0-9a-f]{64}", param)  # ningun digest versionado
 

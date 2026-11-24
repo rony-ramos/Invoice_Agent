@@ -159,7 +159,7 @@ param dataRoleAssignments array = []
 param ingestionImageName string = 'invoice-agent-ingest'
 
 @description('Tag de la imagen (se ignora si se indica digest).')
-param ingestionImageTag string = '0.2.0'
+param ingestionImageTag string = '0.3.0'
 
 @description('Digest de la imagen (sha256:...). Recomendado para fijarla de forma inmutable.')
 param ingestionImageDigest string = ''
