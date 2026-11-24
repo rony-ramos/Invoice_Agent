@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "invoice.json",
+  "title": "Invoice",
+  "description": "Borrador inicial del esquema de salida normalizada de una factura o recibo. Sujeto a revision cuando se verifiquen los datasets y se defina la extraccion.",
+  "type": "object",
+  "required": ["document_id"],
+  "additionalProperties": false,
+  "properties": {
+    "document_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Identificador interno del documento."
+    },
+    "source_dataset_id": {
+      "type": "string",
+      "pattern": "^DS-[0-9]{2}$",
+      "description": "ID del dataset en data/catalog/datasets.yaml, si aplica."
+    },
+    "document_type": {
+      "type": "string",
+      "enum": ["invoice", "receipt", "form", "other"]
+    },
+    "language": {
+      "type": "string",
+      "description": "Codigo de idioma BCP 47 (p. ej. es, en)."
+    },
+    "invoice_number": { "type": "string" },
+    "issue_date": { "type": "string", "format": "date" },
+    "due_date": { "type": "string", "format": "date" },
+    "currency": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$",
+      "description": "Codigo ISO 4217."
+    },
+    "vendor": { "$ref": "#/$defs/party" },
+    "customer": { "$ref": "#/$defs/party" },
+    "line_items": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/line_item" }
+    },
+    "subtotal": { "type": "number" },
+    "tax_total": { "type": "number" },
+    "total": { "type": "number" },
+    "extraction": {
+      "type": "object",
+      "description": "Trazabilidad de como se obtuvieron los datos.",
+      "additionalProperties": false,
+      "properties": {
+        "engine": { "type": "string" },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "needs_review": { "type": "boolean" }
+      }
+    }
+  },
+  "$defs": {
+    "party": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "tax_id": { "type": "string" },
+        "address": { "type": "string" }
+      }
+    },
+    "line_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": { "type": "string" },
+        "quantity": { "type": "number" },
+        "unit_price": { "type": "number" },
+        "amount": { "type": "number" }
+      }
+    }
+  }
+}
