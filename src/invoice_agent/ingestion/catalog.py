@@ -9,6 +9,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from invoice_agent.ingestion.errors import ConfigError, NotPinnedError
+from invoice_agent.ingestion.filters import IncludeFilter
 
 PENDING = "pending_verification"
 HF_COMMIT_SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -35,6 +36,8 @@ class DatasetEntry:
     version: str  # version de Roboflow o "pending_verification"
     export_format: str
     raw: dict[str, Any]
+    # Solo Hugging Face: globs sobre la ruta remota. Vacio = sin filtro (se ingiere todo lo seguro).
+    include_patterns: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -43,6 +46,23 @@ class PinnedSource:
     revision: str | None = None  # HF
     version: int | None = None  # Roboflow
     export_format: str | None = None  # Roboflow
+
+
+def _parse_include_patterns(dataset_id: str, kind: str, value: object) -> tuple[str, ...]:
+    """Valida `source.include_patterns` (opcional). Un filtro mal formado nunca se ignora."""
+    if value is None:
+        return ()
+    if kind != "huggingface":
+        raise ConfigError(f"{dataset_id}: `include_patterns` solo se admite en Hugging Face")
+    if not isinstance(value, list) or not value:
+        raise ConfigError(
+            f"{dataset_id}: `include_patterns` debe ser una lista no vacia "
+            "(omite la clave para no filtrar)"
+        )
+    try:
+        return IncludeFilter(value).patterns
+    except ConfigError as exc:
+        raise ConfigError(f"{dataset_id}: {exc}") from exc
 
 
 def _entry_from_mapping(item: dict[str, Any]) -> DatasetEntry:
@@ -72,6 +92,7 @@ def _entry_from_mapping(item: dict[str, Any]) -> DatasetEntry:
             raise ConfigError(f"{dataset_id}: workspace/project no coinciden con la URL")
     else:
         raise ConfigError(f"{dataset_id}: `source.kind` desconocido")
+    include_patterns = _parse_include_patterns(dataset_id, kind, source.get("include_patterns"))
     return DatasetEntry(
         id=dataset_id,
         name=str(item.get("name", "")),
@@ -85,6 +106,7 @@ def _entry_from_mapping(item: dict[str, Any]) -> DatasetEntry:
         version=str(source.get("version", PENDING)),
         export_format=str(source.get("export_format", PENDING)),
         raw=item,
+        include_patterns=include_patterns,
     )
 
 

@@ -32,5 +32,8 @@ COPY data/catalog/ data/catalog/
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin ingest
 USER 10001
 
+# Por defecto la imagen SOLO valida su configuracion (`selfcheck`: sin red ni escrituras), de modo
+# que iniciar el job sin argumentos nunca descarga ni escribe datos. `plan` e `ingest` se piden de
+# forma explicita (`--args plan` / `--args ingest`, ver "Operar el job" en infra/bicep/README.md).
 ENTRYPOINT ["python", "-m", "invoice_agent.ingestion"]
 CMD ["selfcheck"]

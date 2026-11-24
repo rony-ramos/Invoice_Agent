@@ -59,6 +59,7 @@ class ManifestBuilder:
         validation: dict[str, Any] | None = None,
         reason: str | None = None,
         expected_sha256: str | None = None,
+        source_path: str | None = None,
     ) -> None:
         entry: dict[str, Any] = {
             "role": role,
@@ -75,6 +76,8 @@ class ManifestBuilder:
             ("validation", validation),
             ("reason", reason),
             ("expected_sha256", expected_sha256),
+            # Nombre remoto original (puede llevar `<`/`>`); `path` es el nombre saneado del Blob.
+            ("source_path", source_path),
         ):
             if value is not None:
                 entry[name] = value

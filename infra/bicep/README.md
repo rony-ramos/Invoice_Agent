@@ -65,9 +65,9 @@ referencias a secretos de Key Vault (que fallarían si el secreto aún no existe
 | `logRetentionDays` / `logDailyQuotaGb` | `30` / `'0.1'`                     | Retención y tope diario de ingesta (cadena decimal)                      |
 | `deployBudget` / `budgetAmount` / `budgetStartDate` / `budgetContactEmails` | `false` / `50` / `2026-12-01` / `[]` | Presupuesto opcional; correos solo en `*.local.bicepparam`; la fecha debe ser el primer día de un mes |
 | `dataRoleAssignments`              | `[]`                                   | Roles de datos para personas/grupos (`principalId` en `*.local.bicepparam`) |
-| `ingestionImageName` / `ingestionImageTag` / `ingestionImageDigest` | `invoice-agent-ingest` / `0.1.0` / vacío | Imagen del job; fijar el **digest** tras publicarla |
+| `ingestionImageName` / `ingestionImageTag` / `ingestionImageDigest` | `invoice-agent-ingest` / `0.2.0` / vacío | Imagen del job; fijar el **digest** tras publicarla (en `main.local.bicepparam`) |
 | `jobCpu` / `jobMemory` / `jobTimeoutSeconds` | `'1.0'` / `2Gi` / `7200`        | Recursos y límite de tiempo del job                                      |
-| `maxBytesPerDataset` / `maxFileBytes` / `maxImagePixels` | `5 GiB` / `1 GiB` / `100 M` | Límites del pipeline (valores iniciales conservadores)               |
+| `maxBytesPerDataset` / `maxFileBytes` / `maxImagePixels` | `12 GiB` / `1 GiB` / `100 M` | Límites del pipeline. El tope por dataset subió de 5 a 12 GiB porque DS-06 pesa ~8,2 GiB según el listado de Hugging Face (por verificar con `plan`); el tope por archivo sigue en 1 GiB |
 | `allowedDownloadDomains`           | ver `main.bicepparam`                  | Allowlist de dominios de descarga; **confirmar con la ejecución `plan`** |
 
 Los valores sensibles no se versionan: copia `environments/dev/main.bicepparam` a
@@ -130,7 +130,7 @@ fase de despliegue.
 4. **Imagen** (el job no arranca sin ella):
 
    ```powershell
-   az acr build --registry <acr> --image invoice-agent-ingest:0.1.0 .
+   az acr build --registry <acr> --image invoice-agent-ingest:0.2.0 .
    ```
 
    Si *ACR Tasks* está restringido en la suscripción FreeTrial, usar el método local (requiere Docker en ejecución).
@@ -138,15 +138,57 @@ fase de despliegue.
    solo hace falta para sustituirla al actualizar parches de seguridad:
 
    ```powershell
-   docker build -t <acr>.azurecr.io/invoice-agent-ingest:0.1.0 .
+   docker build -t <acr>.azurecr.io/invoice-agent-ingest:0.2.0 .
    az acr login --name <acr>
-   docker push <acr>.azurecr.io/invoice-agent-ingest:0.1.0
+   docker push <acr>.azurecr.io/invoice-agent-ingest:0.2.0
    ```
 
    Anota el digest resultante en `ingestionImageDigest`.
 5. **Etapa 2** (`deploymentStage=2`, y `assignSecretRoles=true` una vez creados los secretos) y **etapa 3**
    (`deploymentStage=3`).
 6. **Primera ejecución**: siempre en modo `plan`. Ver [data/pipelines/README.md](../../data/pipelines/README.md).
+
+## Operar el job
+
+La imagen declara `CMD ["selfcheck"]` y el job **no** define `command`, `args` ni `INGEST_MODE`. Por eso **una
+ejecución sin argumentos solo valida la configuración** (sin red ni escrituras) y nunca descarga datos. `plan` e `ingest`
+se piden de forma explícita con `--args`, y el dataset llega por la variable de entorno `INGEST_DATASET_ID`.
+
+| Qué ejecutar | Cómo | Efecto |
+| ------------ | ---- | ------ |
+| `selfcheck`  | `az containerapp job start` sin argumentos | Valida imagen (descarga con `AcrPull`), identidad y variables. Sin red |
+| `plan`       | `--args plan` + `INGEST_DATASET_ID=<DS-xx>` | Consulta **solo metadatos** y escribe `artifacts/ingestion/<DS>/<run>/plan.json` |
+| `ingest`     | `--args ingest` + `INGEST_DATASET_ID=<DS-xx>` | Descarga a Blob. **Exige** `source.revision` (SHA de 40 hex) fijado en el catálogo |
+
+> **No uses `--dataset` dentro de `--args`**: el CLI de `az` lo interpreta como una opción propia
+> (`unrecognized arguments`). Por eso el dataset va en `INGEST_DATASET_ID` y `--args` lleva solo la palabra `plan` o `ingest`.
+
+```powershell
+$rg  = 'rg-invoice-agent-dev'
+$job = 'caj-invoice-agent-ingest-dev'
+
+# 1) selfcheck: lo que corre por defecto (no toca la red ni el Storage)
+az containerapp job start -g $rg -n $job
+
+# 2) plan (o ingest) de un dataset. Se repiten las variables actuales del job y se añade INGEST_DATASET_ID.
+$cfg  = az containerapp job show -g $rg -n $job --query "properties.template.containers[0]" -o json | ConvertFrom-Json
+$vars = @($cfg.env | ForEach-Object { "$($_.name)=$($_.value)" }) + 'INGEST_DATASET_ID=DS-04'
+az containerapp job start -g $rg -n $job --container-name $cfg.name --image $cfg.image --args plan --env-vars @vars
+
+# 3) estado de la ejecución
+az containerapp job execution list -g $rg -n $job --query "[].{name:name,status:properties.status}" -o table
+```
+
+- **Por qué se repiten las variables:** no se ha verificado si `--env-vars` de `job start` fusiona o reemplaza el entorno del
+  contenedor; el procedimiento anterior (las variables existentes más `INGEST_DATASET_ID`) es el que se ejecutó con éxito. Con
+  `secretEnvMappings` vacío todas las variables del job tienen valor literal. Si algún día el job lleva secretos
+  (`secretEnvMappings` no vacío, p. ej. `ROBOFLOW_API_KEY`), esas variables **no** tienen `value` y el comando de arriba no
+  sirve tal cual: verifica primero cómo pasar `NOMBRE=secretref:<secreto>` antes de ejecutar DS-02.
+- **Imagen:** `--image $cfg.image` mantiene la referencia por digest ya desplegada (no se cambia la imagen al iniciar).
+- **Logs:** el entorno envía los logs por Diagnostic Settings; las tablas son `ContainerAppConsoleLogs`
+  y `ContainerAppSystemLogs` (no `*_CL`), con unos minutos de retraso.
+- **Resultado de `plan`:** `artifacts/ingestion/<DS>/<run>/plan.json`. El firewall del Storage está en `Deny`; leerlo
+  desde un equipo exige una regla de red aprobada (no se añaden IP por defecto).
 
 ## Reversión
 

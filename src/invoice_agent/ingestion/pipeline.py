@@ -116,9 +116,17 @@ def _source_block(plan: SourcePlan, entry: DatasetEntry) -> dict[str, Any]:
         "url": entry.url,
         "revision": plan.revision,
         "trust_remote_code": False,
+        "include_patterns": list(entry.include_patterns),
         "declared_by_source": plan.declared,
         "skipped": plan.skipped,
     }
+
+
+def _skipped_by_reason(plan: SourcePlan) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for item in plan.skipped:
+        counts[item["reason"]] = counts.get(item["reason"], 0) + 1
+    return dict(sorted(counts.items()))
 
 
 def _content_type(path: str) -> str:
@@ -149,6 +157,7 @@ def run_plan(ctx: RunContext, entry: DatasetEntry, source: Source) -> dict[str, 
             "bytes": total,
             "bytes_known": total is not None,
             "verdict": verdict,
+            "skipped_by_reason": _skipped_by_reason(plan),
         },
         "limits": _limits(settings),
         "notes": plan.notes
@@ -250,6 +259,7 @@ def run_ingest(
     if plan.kind == "huggingface" and plan.revision != pinned.revision:
         raise SourceError("la revision resuelta no coincide con la fijada en el catalogo")
     revision = plan.revision or "unknown"
+    plan.validate_unique_paths()  # defensa en profundidad: ninguna clave de Blob compartida
     if len(plan.files) > settings.max_files:
         raise LimitExceededError("el dataset supera el maximo de archivos permitido")
     total = plan.total_bytes
@@ -327,6 +337,7 @@ def run_ingest(
                 status=status,
                 content_type=_content_type(remote.path),
                 expected_sha256=remote.sha256,
+                source_path=remote.source_path,
             )
             if settings.extract_archives and remote.path.lower().endswith(".zip"):
                 extraction = extract_zip(

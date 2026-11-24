@@ -15,6 +15,8 @@ from fakes import (
     SHA,
     FakeSession,
     MemorySink,
+    catmus_blob,
+    catmus_name,
     hf_api_url,
     load_entry,
     make_context,
@@ -22,15 +24,18 @@ from fakes import (
     make_png,
     make_zip,
     register_hf_dataset,
+    register_hf_listing,
     sha256,
 )
 from jsonschema import Draft202012Validator
 
 from invoice_agent.ingestion import cli
+from invoice_agent.ingestion.config import DEFAULT_MAX_BYTES_PER_DATASET
 from invoice_agent.ingestion.errors import (
     IntegrityError,
     LimitExceededError,
     NotPinnedError,
+    SecurityError,
 )
 from invoice_agent.ingestion.pipeline import run_ingest, run_plan
 from invoice_agent.ingestion.sources import RemoteFile, SourcePlan
@@ -94,7 +99,160 @@ def test_plan_flags_datasets_that_exceed_limits() -> None:
     assert run_plan(ctx, entry, source)["estimate"]["verdict"] == "exceeds_limits"
 
 
+GIB = 1024**3
+MIB = 1024**2
+
+
+def test_plan_reports_the_include_filter_and_what_it_excluded() -> None:
+    entry = load_entry("DS-04", revision=SHA)
+    session, sink = FakeSession(), MemorySink()
+    register_hf_listing(
+        session,
+        entry.repo_id,
+        {
+            "README.md": MIB,
+            ".gitattributes": 1024,
+            catmus_name("spa", "train", 0): 500 * MIB,
+            catmus_name("spa", "validation", 0): 54 * MIB,
+            catmus_name("fra", "train", 0): 5 * GIB,
+            catmus_name("lat", "train", 0): 5 * GIB,
+        },
+    )
+    ctx = make_context(session, sink)
+    report = run_plan(ctx, entry, HuggingFaceSource(ctx.client))
+
+    assert report["source"]["include_patterns"] == list(entry.include_patterns)
+    assert report["estimate"]["files"] == 4
+    assert report["estimate"]["bytes"] == MIB + 1024 + 554 * MIB
+    assert report["estimate"]["verdict"] == "within_limits"  # sin el filtro serian ~10 GiB mas
+    assert report["estimate"]["skipped_by_reason"] == {"excluded_by_filter": 2}
+    assert any("filtro include_patterns activo" in note for note in report["notes"])
+    assert session.urls == [hf_api_url(entry.repo_id, SHA)]  # solo metadatos: no se descargo nada
+    assert sink.keys("raw") == [] and sink.keys("curated") == []
+    assert sink.keys("artifacts") == ["ingestion/DS-04/run-0001/plan.json"]
+    stored = sink.get_json("artifacts", "ingestion/DS-04/run-0001/plan.json")
+    assert stored["estimate"] == report["estimate"]
+
+
+def test_the_default_dataset_cap_is_12_gib_and_a_ds06_sized_listing_fits() -> None:
+    assert DEFAULT_MAX_BYTES_PER_DATASET == 12 * GIB == 12_884_901_888
+    assert make_context(FakeSession()).settings.max_bytes_per_dataset == 12 * GIB
+    assert make_context(FakeSession()).settings.max_file_bytes == GIB  # por archivo: sigue en 1 GiB
+
+    entry = load_entry("DS-03", revision=SHA)  # solo importa la forma del listado
+    shards = {f"data/shard-{i:02d}.parquet": 170 * MIB for i in range(48)}  # 48 archivos
+    shards["data/shard-47.parquet"] = 516 * MIB  # el mayor fragmento ronda los 516 MiB (< 1 GiB)
+    assert 8 * GIB < sum(shards.values()) < 12 * GIB  # ~8,3 GiB: antes (5 GiB) no cabia
+
+    session = FakeSession()
+    register_hf_listing(session, REPO, shards)
+    ctx = make_context(session)
+    report = run_plan(ctx, entry, HuggingFaceSource(ctx.client))
+    assert report["estimate"]["bytes"] == sum(shards.values())
+    assert report["estimate"]["verdict"] == "within_limits"
+    assert report["limits"]["max_bytes_per_dataset"] == 12 * GIB
+
+    # con el tope anterior (5 GiB) el mismo listado se habria rechazado
+    ctx.settings = replace(ctx.settings, max_bytes_per_dataset=5 * GIB)  # type: ignore[misc]
+    assert run_plan(ctx, entry, HuggingFaceSource(ctx.client))["estimate"]["verdict"] == (
+        "exceeds_limits"
+    )
+
+
+def test_a_listing_above_12_gib_is_still_flagged_and_refused_before_downloading() -> None:
+    entry = load_entry("DS-03", revision=SHA)
+    session, sink = FakeSession(), MemorySink()
+    register_hf_listing(session, REPO, {"a.parquet": 12 * GIB, "b.parquet": 1})
+    ctx = make_context(session, sink)
+    assert run_plan(ctx, entry, HuggingFaceSource(ctx.client))["estimate"]["verdict"] == (
+        "exceeds_limits"
+    )
+    with pytest.raises(LimitExceededError):
+        run_ingest(ctx, entry, HuggingFaceSource(ctx.client))
+    assert sink.keys("raw") == []
+    assert all("resolve" not in url for url in session.urls)  # nada se descargo
+
+
 # --- ingestion ----------------------------------------------------------------
+
+
+def test_ingest_of_catmus_like_names_stores_sanitized_keys_and_keeps_the_source_path() -> None:
+    entry = load_entry("DS-04", revision=SHA)
+    spa_train, spa_val = catmus_name("spa", "train", 0), catmus_name("spa", "validation", 0)
+    fra_train, eng_train = catmus_name("fra", "train", 0), catmus_name("eng", "train", 0)
+    files = {
+        "README.md": b"# card",
+        ".gitattributes": b"*.parquet filter=lfs",
+        spa_train: b"spa-train",
+        spa_val: b"spa-val",
+        fra_train: b"fra-train",
+        eng_train: b"eng-train",
+    }
+    session, sink = FakeSession(), MemorySink()
+    register_hf_dataset(session, entry.repo_id, files)
+    ctx = make_context(session, sink)
+
+    manifest = run_ingest(ctx, entry, HuggingFaceSource(ctx.client))
+
+    orig = f"DS-04/{SHA}/original"
+    assert sink.keys("raw") == sorted(
+        [
+            f"{orig}/README.md",
+            f"{orig}/.gitattributes",
+            f"{orig}/{catmus_blob('spa', 'train', 0)}",
+            f"{orig}/{catmus_blob('spa', 'validation', 0)}",
+            f"DS-04/{SHA}/_provenance/run-0001.manifest.json",
+        ]
+    )
+    assert all("<" not in key and ">" not in key for key in sink.keys("raw"))
+    assert sink.blobs[("raw", f"{orig}/{catmus_blob('spa', 'train', 0)}")] == b"spa-train"
+
+    # se descarga con el nombre ORIGINAL codificado; los `fra`/`eng` nunca se piden
+    downloads = [u for u in session.urls if "/resolve/" in u]
+    assert len(downloads) == 4 and sum("%3Cspa%3E" in u for u in downloads) == 2
+    assert not any("%3Cfra%3E" in u or "%3Ceng%3E" in u for u in session.urls)
+
+    assert manifest["outcome"] == "succeeded" and _errors(manifest) == []
+    assert manifest["source"]["include_patterns"] == list(entry.include_patterns)
+    originals = {f["path"]: f for f in manifest["files"] if f["role"] == "original"}
+    shard = originals[catmus_blob("spa", "train", 0)]
+    assert shard["source_path"] == spa_train  # el nombre original queda trazable en el manifiesto
+    assert shard["status"] == "uploaded" and shard["sha256"] == sha256(b"spa-train")
+    assert originals["README.md"]["source_path"] == "README.md"
+    excluded = {f["path"]: f for f in manifest["files"] if f.get("reason") == "excluded_by_filter"}
+    assert set(excluded) == {fra_train, eng_train}
+    assert all(f["status"] == "skipped" and f["blob"] is None for f in excluded.values())
+
+
+def test_ingest_fails_closed_before_any_download_when_sanitized_keys_collide() -> None:
+    entry = load_entry("DS-04", revision=SHA, include_patterns=())
+    session, sink = FakeSession(), MemorySink()
+    clashing = {"L<spa>.parquet": b"one", "L_spa_.parquet": b"two"}
+    register_hf_dataset(session, entry.repo_id, clashing)
+    ctx = make_context(session, sink)
+    with pytest.raises(SecurityError, match="colision"):
+        run_ingest(ctx, entry, HuggingFaceSource(ctx.client))
+    assert sink.blobs == {} and all("/resolve/" not in url for url in session.urls)
+
+
+def test_run_ingest_rechecks_collisions_even_if_a_source_forgets_to() -> None:
+    class _CollidingSource(_FakeSource):
+        def plan(self, entry):
+            url = "https://huggingface.co/x/"
+            return SourcePlan(
+                kind="huggingface",
+                revision=SHA,
+                files=[
+                    RemoteFile("a_b_.bin", url + "1", 1, None, source_path="a<b>.bin"),
+                    RemoteFile("a_b_.bin", url + "2", 1, None, source_path="a>b<.bin"),
+                ],
+            )
+
+    session, sink = FakeSession(), MemorySink()
+    ctx = make_context(session, sink)
+    with pytest.raises(SecurityError, match="colision"):
+        run_ingest(ctx, load_entry("DS-03", revision=SHA), _CollidingSource())
+    assert session.calls == [] and sink.blobs == {}
 
 
 def test_ingest_stores_originals_immutably_with_verified_hashes_and_manifest() -> None:

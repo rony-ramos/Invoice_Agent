@@ -5,6 +5,17 @@ ni ejecuta scripts del repositorio. Los archivos de codigo (p. ej. los `.py` que
 el equipo reporta en DS-03) se EXCLUYEN de la ingestion y se registran como
 omitidos. Los textos de la ficha (README/cardData) son datos no confiables: se
 sanitizan, se limitan y solo se registran como "declarados por la fuente".
+
+Nombres remotos con `<` y `>` (p. ej. los shards de CATMuS, `L<spa>.C<18>...parquet`):
+  - se aceptan SOLO como nombres remotos (`safe_relative_path(..., allow_angle_brackets=True)`)
+    manteniendo el resto de controles (traversal, controles, unidades, longitud);
+  - la URL de descarga usa el nombre ORIGINAL codificado por segmento (`<` -> %3C, `>` -> %3E);
+  - la clave del Blob (`RemoteFile.path`) sustituye `<`/`>` por `_` de forma determinista y se
+    revalida con las reglas estrictas; `source_path` conserva el nombre original;
+  - dos nombres que colapsen a la misma clave abortan el plan (fail-closed).
+
+`source.include_patterns` (opcional) limita la ingesta a los archivos cuyo nombre REMOTO
+coincide con algun glob seguro; el resto se registra como `skipped` (`excluded_by_filter`).
 """
 
 from __future__ import annotations
@@ -14,9 +25,14 @@ from urllib.parse import quote
 
 from invoice_agent.ingestion.catalog import HF_COMMIT_SHA, DatasetEntry
 from invoice_agent.ingestion.errors import SecurityError, SourceError
+from invoice_agent.ingestion.filters import IncludeFilter
 from invoice_agent.ingestion.hashing import normalize_sha256
 from invoice_agent.ingestion.http import SafeHttpClient
-from invoice_agent.ingestion.security import safe_relative_path, sanitize_text
+from invoice_agent.ingestion.security import (
+    safe_relative_path,
+    sanitize_text,
+    to_blob_relative_path,
+)
 from invoice_agent.ingestion.sources import RemoteFile, SourcePlan
 
 HF_HOST = "huggingface.co"
@@ -83,35 +99,50 @@ class HuggingFaceSource:
         )
         if revision == "main":
             plan.notes.append("revision no fijada: se resolvio `main`; fijar el SHA en el catalogo")
+        include = IncludeFilter(entry.include_patterns) if entry.include_patterns else None
         for sibling in siblings:
             if not isinstance(sibling, dict) or not isinstance(sibling.get("rfilename"), str):
                 plan.skipped.append({"path": "?", "reason": "entrada_ilegible"})
                 continue
             raw_path = sibling["rfilename"]
             try:
-                parts = safe_relative_path(raw_path)
+                # Nombre REMOTO: admite `<` y `>` (CATMuS: `L<spa>.C<18>...parquet`) y mantiene
+                # todo el resto de validaciones (traversal, controles, unidades, longitud...).
+                parts = safe_relative_path(raw_path, allow_angle_brackets=True)
+                blob_path = to_blob_relative_path(raw_path)  # clave segura: sin `<` ni `>`
             except SecurityError:
                 plan.skipped.append({"path": sanitize_text(raw_path, 80), "reason": "unsafe_path"})
                 continue
-            rel = "/".join(parts)
-            if _extension(rel) in CODE_EXTENSIONS:
-                plan.skipped.append({"path": rel, "reason": "executable_code_not_ingested"})
+            source_path = "/".join(parts)
+            if include is not None and not include.matches(source_path):
+                plan.skipped.append({"path": source_path, "reason": "excluded_by_filter"})
+                continue
+            if _extension(source_path) in CODE_EXTENSIONS:
+                plan.skipped.append({"path": source_path, "reason": "executable_code_not_ingested"})
                 continue
             lfs = sibling.get("lfs") if isinstance(sibling.get("lfs"), dict) else {}
             size = sibling.get("size")
             if not isinstance(size, int) or isinstance(size, bool) or size < 0:
                 size = lfs.get("size") if isinstance(lfs.get("size"), int) else None
+            # La URL usa el nombre ORIGINAL codificado por segmento (`<` -> %3C, `>` -> %3E).
             file_url = f"https://{HF_HOST}/datasets/{entry.repo_id}/resolve/{sha}/" + "/".join(
-                quote(part, safe="") for part in parts
+                quote(part, safe="") for part in raw_path.split("/")
             )
             plan.files.append(
                 RemoteFile(
-                    path=rel,
+                    path=blob_path,
                     url=file_url,
                     size=size,
                     sha256=normalize_sha256(lfs.get("sha256")),
-                    kind="card" if rel.lower() in _CARD_FILES else "data",
+                    kind="card" if blob_path.lower() in _CARD_FILES else "data",
+                    source_path=source_path,
                 )
             )
+        if include is not None:
+            plan.notes.append(
+                f"filtro include_patterns activo: {len(plan.files)} archivos incluidos, "
+                f"{sum(1 for s in plan.skipped if s['reason'] == 'excluded_by_filter')} excluidos"
+            )
+        plan.validate_unique_paths()  # fail-closed: dos nombres no pueden compartir clave de Blob
         plan.files.sort(key=lambda f: f.path)
         return plan

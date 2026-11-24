@@ -63,13 +63,15 @@ param budgetContactEmails = []
 
 // --- Runtime (etapa 3) ----------------------------------------------------
 param ingestionImageName = 'invoice-agent-ingest'
-param ingestionImageTag = '0.1.0'
-// Rellenar con el digest real tras publicar la imagen (fija la imagen inmutable).
+param ingestionImageTag = '0.2.0'
+// Rellenar con el digest real tras publicar la imagen 0.2.0 (fija la imagen inmutable). Mientras
+// este vacio, la etapa 3 referenciaria el tag `0.2.0`, que aun no existe en el ACR.
 param ingestionImageDigest = ''
 param jobCpu = '1.0'
 param jobMemory = '2Gi'
 param jobTimeoutSeconds = 7200
-param maxBytesPerDataset = '5368709120'
+// 12 GiB (antes 5 GiB): DS-06 pesa ~8,2 GiB segun el listado de Hugging Face (por verificar).
+param maxBytesPerDataset = '12884901888'
 param maxFileBytes = '1073741824'
 param maxImagePixels = '100000000'
 param allowedDownloadDomains = 'huggingface.co,*.huggingface.co,*.hf.co,api.roboflow.com,app.roboflow.com,storage.googleapis.com'

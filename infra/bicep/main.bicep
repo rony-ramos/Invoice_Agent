@@ -159,7 +159,7 @@ param dataRoleAssignments array = []
 param ingestionImageName string = 'invoice-agent-ingest'
 
 @description('Tag de la imagen (se ignora si se indica digest).')
-param ingestionImageTag string = '0.1.0'
+param ingestionImageTag string = '0.2.0'
 
 @description('Digest de la imagen (sha256:...). Recomendado para fijarla de forma inmutable.')
 param ingestionImageDigest string = ''
@@ -173,8 +173,8 @@ param jobMemory string = '2Gi'
 @description('Timeout de la replica en segundos.')
 param jobTimeoutSeconds int = 7200
 
-@description('Maximo de bytes por dataset (cadena numerica). Valor inicial conservador; tamanos reales pendientes de verificar.')
-param maxBytesPerDataset string = '5368709120'
+@description('Maximo de bytes por dataset (cadena numerica). 12 GiB: DS-06 (~8,2 GiB segun el listado de Hugging Face, por verificar en `plan`) no cabia en 5 GiB. Los tamanos reales siguen pendientes de verificar.')
+param maxBytesPerDataset string = '12884901888'
 
 @description('Maximo de bytes por archivo (cadena numerica).')
 param maxFileBytes string = '1073741824'

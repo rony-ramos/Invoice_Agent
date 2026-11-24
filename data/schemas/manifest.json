@@ -50,6 +50,7 @@
         "url": { "type": "string" },
         "revision": { "type": ["string", "null"] },
         "trust_remote_code": { "const": false },
+        "include_patterns": { "type": "array", "items": { "type": "string" } },
         "declared_by_source": { "type": "object" },
         "skipped": {
           "type": "array",
@@ -84,6 +85,7 @@
         "properties": {
           "role": { "enum": ["original", "derived"] },
           "path": { "type": "string", "minLength": 1 },
+          "source_path": { "type": "string", "minLength": 1 },
           "blob": {
             "oneOf": [
               { "type": "null" },

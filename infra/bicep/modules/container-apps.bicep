@@ -169,12 +169,10 @@ var plainEnvironment = [
     name: 'AZURE_STORAGE_CONTAINER_ARTIFACTS'
     value: ingestionContainers.artifacts
   }
-  {
-    // Por defecto SOLO planifica (consulta metadatos y estima tamano); la
-    // ingestion real exige indicar INGEST_MODE=ingest al iniciar la ejecucion.
-    name: 'INGEST_MODE'
-    value: 'plan'
-  }
+  // Sin INGEST_MODE a proposito: la imagen declara `CMD ["selfcheck"]`, asi que una ejecucion sin
+  // argumentos solo valida la configuracion (sin red ni escrituras). `plan` e `ingest` se piden
+  // de forma explicita al iniciar la ejecucion (`--args plan` / `--args ingest`) y el dataset
+  // llega por INGEST_DATASET_ID (ver infra/bicep/README.md, "Operar el job").
   {
     name: 'INGEST_CATALOG_PATH'
     value: '/app/data/catalog/datasets.yaml'
