@@ -7,6 +7,7 @@ y sin secretos ni identificadores personales en los archivos versionados.
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from pathlib import Path
 
@@ -166,6 +167,27 @@ def test_runtime_never_receives_storage_credentials_via_environment() -> None:
     for token in ("AZURE_STORAGE_KEY", "AZURE_STORAGE_CONNECTION_STRING", "SAS"):
         assert token not in CONTAINER_APPS, token
     assert "'AZURE_CLIENT_ID'" in CONTAINER_APPS  # identidad administrada, no claves
+
+
+def test_registry_is_basic_sku_without_admin_user_and_without_anonymous_pull_property() -> None:
+    registry = _code(MODULES / "registry.bicep")
+    assert re.search(r"sku:\s*\{\s*name:\s*'Basic'\s*\}", registry)
+    assert "adminUserEnabled: false" in registry
+    # En SKU Basic el pull anonimo esta deshabilitado por diseno y no es configurable
+    # (la propiedad solo existe en Standard/Premium): no debe declararse.
+    assert "anonymousPullEnabled" not in registry
+    assert "'Standard'" not in registry and "'Premium'" not in registry
+
+
+def test_container_apps_subnet_is_a_24_inside_the_vnet() -> None:
+    param = _text(BICEP / "environments/dev/main.bicepparam")
+    subnet = re.search(r"param acaSubnetPrefix = '([^']+)'", param)
+    vnet = re.search(r"param vnetAddressPrefix = '([^']+)'", param)
+    assert subnet and vnet
+    network, parent = ipaddress.ip_network(subnet.group(1)), ipaddress.ip_network(vnet.group(1))
+    assert network.prefixlen == 24  # /27 es el minimo, pero la subnet no se puede redimensionar
+    assert network.subnet_of(parent)
+    assert "param acaSubnetPrefix string = '10.40.0.0/24'" in MAIN
 
 
 def test_development_defaults_match_the_approved_design() -> None:

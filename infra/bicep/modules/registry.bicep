@@ -1,7 +1,9 @@
 // Azure Container Registry Basic (privado).
 //
 // - Sin usuario administrador (solo Entra ID / Managed Identity con AcrPull).
-// - Sin pull anonimo.
+// - Sin pull anonimo: en SKU Basic esta deshabilitado por diseno y no es configurable
+//   (la propiedad `anonymousPullEnabled` solo existe en Standard y Premium), por eso
+//   NO se declara aqui. Una prueba estatica exige que siga sin declararse.
 // - SKU Basic: no admite reglas de red ni Private Link (son de Premium); el
 //   control de acceso es RBAC. Costo de lista aproximado: ~USD 5/mes.
 
@@ -25,7 +27,6 @@ resource registry 'Microsoft.ContainerRegistry/registries@2025-04-01' = {
   }
   properties: {
     adminUserEnabled: false
-    anonymousPullEnabled: false
     publicNetworkAccess: 'Enabled'
   }
 }

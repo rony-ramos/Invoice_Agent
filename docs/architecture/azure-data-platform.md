@@ -18,7 +18,7 @@ Implementación: [`infra/bicep`](../../infra/bicep/README.md) · Pipeline: [`dat
 | Imágenes            | Azure Container Registry **Basic**, descarga con Managed Identity (`AcrPull`)                      |
 | Secretos            | Key Vault Standard con RBAC; dev: borrado lógico 7 días, sin protección contra purga               |
 | Observabilidad      | Log Analytics con tope diario de ingesta                                                           |
-| Red (opción A)      | VNet gratuita + **Service Endpoint `Microsoft.Storage`** en una subnet delegada a `Microsoft.App/environments` |
+| Red (opción A)      | VNet gratuita (`10.40.0.0/16`) + **Service Endpoint `Microsoft.Storage`** en una subnet `/24` delegada a `Microsoft.App/environments` (costo USD 0; `/27` es el mínimo, pero Container Apps no permite redimensionarla después) |
 | Excluido            | Microsoft Foundry dedicado y Azure Machine Learning (no hay módulos ni recursos en esta fase)      |
 
 Prohibido por diseño: depender de `ipRules` con la IP pública de salida de Container Apps (no es estable ni exclusiva).
@@ -96,15 +96,17 @@ costos fijos previstos son ACR Basic y el almacenamiento; el cómputo solo se fa
 2. **Key Vault** con red pública y `defaultAction: Allow` (autorización solo por RBAC): las referencias de secretos de Container Apps
    se resuelven por identidad. Endurecerlo con Service Endpoint de Key Vault queda como mejora fuera del alcance aprobado.
 3. **Protección contra purga**: ARM rechaza `enablePurgeProtection: false`; la propiedad se omite cuando el parámetro es `false`.
-4. **ACR Basic** y `anonymousPullEnabled: false`: validado solo con *what-if*; si ARM lo rechazara en el despliegue, eliminar la propiedad.
+4. **ACR Basic**: no declara `anonymousPullEnabled`; en SKU Basic el pull anónimo está deshabilitado por diseño y no es configurable (la
+   propiedad solo existe en Standard/Premium). Una prueba estática exige SKU `Basic`, `adminUserEnabled: false` y que no se declare esa propiedad.
 5. **API de Roboflow**: el contrato (autenticación por cabecera y `export.link`) **no está verificado**. Como está prohibido pasar secretos en
    la URL, si la API exigiera `api_key` en la query se requiere una excepción aprobada; hasta entonces la ingesta de DS-02 falla de forma segura.
 6. **Hugging Face**: se usa solo la API HTTP del Hub (sin la librería `datasets`); los tamaños y hashes provienen del listado (`lfs`) y deben
    confirmarse en la primera ejecución `plan`. DS-03 podría incluir archivos `.py` (dato reportado por el equipo): se omiten.
 7. **Dominios de descarga**: `app.roboflow.com` y `storage.googleapis.com` son una lista inicial a confirmar con `plan`.
-8. **Entorno local**: Python 3.12 (fijado en `.python-version` y en la imagen) no está instalado; las pruebas corrieron con 3.13. El *lock* se
-   generó con 3.13 (dependencias sin marcadores de versión). Docker no estaba en ejecución: el `Dockerfile` **no se construyó** localmente y la
-   imagen base no está fijada por digest.
+8. **Entorno local**: Python 3.12 (fijado en `.python-version` y en la imagen) no está instalado en el equipo; las pruebas unitarias corren con 3.13.
+   El *lock* se generó en Windows con 3.13, pero se verificó con `docker build` sobre `python:3.12-slim-bookworm` (Linux): `pip install --require-hashes
+   --no-deps` instala sin fallos de hashes ni marcadores, y `selfcheck` corre en contenedor con el usuario no-root `10001`. La imagen base está fijada por
+   digest en el `Dockerfile`; refrescarlo periódicamente para recibir parches de seguridad.
 9. **Límites iniciales** (5 GiB por dataset, 1 GiB por archivo, 100 M píxeles): conservadores; los tamaños reales siguen pendientes.
 10. **Providers sin registrar**: `Microsoft.KeyVault`, `Microsoft.Network`, `Microsoft.ContainerRegistry`, `Microsoft.OperationalInsights`,
     `Microsoft.Insights` y `Microsoft.App`. Registrarlos es parte del Prompt 04.
