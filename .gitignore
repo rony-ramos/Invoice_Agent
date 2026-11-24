@@ -1,0 +1,122 @@
+# =============================================================================
+# Invoice Agent - .gitignore
+# Reglas: nunca versionar secretos, datasets, imagenes de documentos,
+# checkpoints/pesos de modelos ni salidas generadas.
+# Los patrones se acotan a rutas concretas para no ocultar codigo ni docs.
+# =============================================================================
+
+# --- Secretos y credenciales -------------------------------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.crt
+secrets/
+credentials.json
+service-principal*.json
+*.publishsettings
+
+# --- Entornos virtuales ------------------------------------------------------
+.venv/
+venv/
+/env/
+/ENV/
+
+# --- Python: caches y artefactos de build ------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+.ipynb_checkpoints/
+
+# --- Datasets (los datos viven en Azure, no en Git) --------------------------
+/data/raw/
+/data/interim/
+/data/processed/
+/data/external/
+/data/cache/
+/data/**/*.parquet
+/data/**/*.arrow
+/data/**/*.zip
+/data/**/*.tar
+/data/**/*.tar.gz
+/data/**/*.jsonl
+/data/**/*.csv
+
+# --- Imagenes y documentos escaneados (solo bajo rutas de datos/resultados) ---
+/data/**/*.jpg
+/data/**/*.jpeg
+/data/**/*.png
+/data/**/*.tif
+/data/**/*.tiff
+/data/**/*.bmp
+/data/**/*.gif
+/data/**/*.webp
+/data/**/*.pdf
+/evaluation/**/*.jpg
+/evaluation/**/*.jpeg
+/evaluation/**/*.png
+/evaluation/**/*.tif
+/evaluation/**/*.tiff
+/evaluation/**/*.pdf
+/notebooks/**/*.jpg
+/notebooks/**/*.jpeg
+/notebooks/**/*.png
+/notebooks/**/*.tif
+/notebooks/**/*.tiff
+/notebooks/**/*.pdf
+
+# --- Checkpoints y pesos de modelos ------------------------------------------
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.safetensors
+*.pdparams
+*.pdopt
+*.pdmodel
+checkpoints/
+weights/
+
+# --- Salidas de ejecucion y experimentos -------------------------------------
+/outputs/
+/evaluation/outputs/
+/evaluation/results/
+/mlruns/
+/wandb/
+/runs/
+
+# --- Infraestructura (estado y parametros locales) ---------------------------
+*.tfstate
+*.tfstate.*
+/infra/**/*.local.json
+/infra/**/*.local.bicepparam
+
+# --- Configuracion local de Azure (puede contener IDs de suscripcion/tenant) -
+/.azure/*
+!/.azure/README.md
+
+# --- Editor / IDE (solo se versiona la lista de extensiones recomendadas) -----
+/.vscode/*
+!/.vscode/extensions.json
+.idea/
+
+# --- Temporales y basura del sistema -----------------------------------------
+*.tmp
+*.temp
+*.log
+tmp/
+.DS_Store
+Thumbs.db
+desktop.ini

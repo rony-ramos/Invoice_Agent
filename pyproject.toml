@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "invoice-agent"
+version = "0.1.0"
+description = "Agente inteligente para procesar facturas, recibos y formularios impresos y manuscritos (OCR, HTR, VLM, validacion y evaluacion)."
+readme = "README.md"
+# Python >= 3.11 sujeto a compatibilidad: antes de fijar versiones, verificar
+# que PaddleOCR/PaddlePaddle, PyTorch y transformers (TrOCR) soporten la version
+# elegida. No se impone un limite superior mientras no se verifique.
+requires-python = ">=3.11"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    # Proyecto privado: evita publicarlo por error en un indice publico.
+    "Private :: Do Not Upload",
+]
+# Sin dependencias de ejecucion por ahora: aun no hay logica funcional.
+# Cada dependencia (OCR, HTR, SDKs de Azure, etc.) se anadira junto con el
+# modulo que la use, con su justificacion en el Pull Request.
+dependencies = []
+
+[project.optional-dependencies]
+# Herramientas minimas de desarrollo: lint/formato (Ruff) y pruebas (Pytest).
+dev = [
+    "ruff>=0.6",
+    "pytest>=8.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+# E/W: estilo pycodestyle, F: errores pyflakes, I: orden de imports,
+# B: bugs comunes (bugbear), UP: modernizacion de sintaxis.
+select = ["E", "W", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra"

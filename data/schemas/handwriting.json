@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "handwriting.json",
+  "title": "HandwritingSample",
+  "description": "Borrador inicial del esquema de una muestra de escritura manuscrita para HTR y evaluacion CER/WER. Sujeto a revision cuando se verifiquen los datasets.",
+  "type": "object",
+  "required": ["sample_id", "writing_origin"],
+  "additionalProperties": false,
+  "properties": {
+    "sample_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Identificador interno de la muestra."
+    },
+    "dataset_id": {
+      "type": "string",
+      "pattern": "^DS-[0-9]{2}$",
+      "description": "ID del dataset en data/catalog/datasets.yaml."
+    },
+    "image_uri": {
+      "type": "string",
+      "description": "Referencia a la imagen en el almacenamiento (no se incrusta la imagen)."
+    },
+    "granularity": {
+      "type": "string",
+      "enum": ["character", "word", "line", "paragraph", "page"]
+    },
+    "transcription": {
+      "type": "string",
+      "description": "Transcripcion de referencia (ground truth)."
+    },
+    "writing_origin": {
+      "type": "string",
+      "enum": ["human", "synthetic", "mixed", "pending_verification"],
+      "description": "Distingue escritura humana real de sintetica."
+    },
+    "language": {
+      "type": "string",
+      "description": "Codigo de idioma BCP 47 (p. ej. es)."
+    },
+    "bbox": {
+      "type": "array",
+      "description": "Caja [x_min, y_min, x_max, y_max] en pixeles.",
+      "items": { "type": "number", "minimum": 0 },
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "split": {
+      "type": "string",
+      "enum": ["train", "validation", "test"]
+    }
+  }
+}
