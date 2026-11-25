@@ -39,6 +39,38 @@ ingestion = [
     "PyYAML>=6.0",
     "Pillow>=10.3",
 ]
+# Entrenamiento y evaluacion ML (notebooks/Colab T4, sin instalar en dev local).
+# Justificacion de cada dependencia:
+#   torch             inferencia y fine-tuning TrOCR en CPU/GPU.
+#   transformers      TrOCRProcessor y VisionEncoderDecoderModel (HF Hub, trust_remote_code=False).
+#   huggingface_hub   descarga y publicacion de checkpoints E01 versionados por SHA.
+#   pyarrow           lectura/escritura de manifiestos y splits en formato Parquet.
+#   pandas            analisis tabular de metricas CER/WER y resultados por dataset.
+#   scikit-learn      particiones estratificadas y metricas auxiliares de evaluacion.
+ml = [
+    "torch>=2.3",
+    "transformers>=4.41",
+    "huggingface_hub>=0.23",
+    "pyarrow>=16.0",
+    "pandas>=2.2",
+    "scikit-learn>=1.5",
+]
+# Runtime del agente OCR/HTR/VLM e interfaz de demostracion.
+# Justificacion de cada dependencia:
+#   rapidocr-onnxruntime  backend PP-OCR en ONNX Runtime sin conflicto CUDA con PyTorch en T4.
+#   paddleocr             respaldo nativo PP-OCR con soporte de idioma espanol (`lang="es"`).
+#   openai                cliente AzureOpenAI para tool-calling en Azure AI Foundry.
+#   jsonschema            validacion estricta Draft 2020-12 contra data/schemas/invoice.json.
+#   gradio                interfaz interactiva ligera para demos/notebooks de extraccion.
+#   pypdfium2             renderizado seguro de pagina 1 de PDFs (DS-03) sin binarios externos.
+agent = [
+    "rapidocr-onnxruntime>=1.3",
+    "paddleocr>=2.7",
+    "openai>=1.30",
+    "jsonschema>=4.21",
+    "gradio>=4.36",
+    "pypdfium2>=4.30",
+]
 # Herramientas de desarrollo: lint/seguridad (Ruff, reglas S), pruebas (Pytest),
 # validacion de esquemas (jsonschema) y auditoria de dependencias (pip-audit).
 # Incluye las dependencias del extra `ingestion` para poder ejecutar sus pruebas.
