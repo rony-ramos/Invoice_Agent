@@ -154,9 +154,8 @@ def test_paddle_engine_validates_backend_without_importing_ml_libs() -> None:
         PaddleEngine(backend="invalid")
 
 
-def test_trocr_engine_uses_trust_remote_code_false_and_hides_hf_token(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def _install_fake_trocr(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Instala `torch` y `transformers` falsos en memoria y devuelve lo que capturan."""
     captured: dict[str, Any] = {}
 
     class _FakeTensor:
@@ -212,7 +211,8 @@ def test_trocr_engine_uses_trust_remote_code_false_and_hides_hf_token(
         def eval(self) -> None:
             return None
 
-        def generate(self, pixel_values: Any, **_kwargs: Any) -> Any:
+        def generate(self, pixel_values: Any, **kwargs: Any) -> Any:
+            captured["generate"] = kwargs
             return types.SimpleNamespace(sequences=[[1, 2]], scores=(_FakeTensor(0.993),))
 
     fake_tf = types.ModuleType("transformers")
@@ -220,6 +220,13 @@ def test_trocr_engine_uses_trust_remote_code_false_and_hides_hf_token(
     fake_tf.VisionEncoderDecoderModel = _FakeModel
     monkeypatch.setitem(sys.modules, "torch", fake_torch)
     monkeypatch.setitem(sys.modules, "transformers", fake_tf)
+    return captured
+
+
+def test_trocr_engine_uses_trust_remote_code_false_and_hides_hf_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured = _install_fake_trocr(monkeypatch)
     monkeypatch.setenv("HF_TOKEN", "hf_super_secret_token_value")
 
     engine = TrOCREngine("org/trocr-e01", revision="abcdef123456", device="cpu")
@@ -233,6 +240,125 @@ def test_trocr_engine_uses_trust_remote_code_false_and_hides_hf_token(
     assert captured["processor"][1]["revision"] == "abcdef123456"
     assert captured["processor"][1]["token"] == "hf_super_secret_token_value"
     assert captured["model"][1]["trust_remote_code"] is False
+
+
+def test_trocr_engine_passes_decoding_params_to_generate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured = _install_fake_trocr(monkeypatch)
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+
+    TrOCREngine("org/trocr-base", device="cpu").recognize(_make_rgb_image(16, 8))
+    assert captured["generate"]["num_beams"] == 4
+    assert captured["generate"]["max_new_tokens"] == 128
+    assert captured["generate"]["return_dict_in_generate"] is True
+    assert captured["generate"]["output_scores"] is True
+
+    engine = TrOCREngine("org/trocr-base", device="cpu", num_beams=1, max_new_tokens=64)
+    engine.recognize(_make_rgb_image(16, 8))
+    assert captured["generate"]["num_beams"] == 1
+    assert captured["generate"]["max_new_tokens"] == 64
+    assert "num_beams=1" in repr(engine)
+
+    for bad in ({"num_beams": 0}, {"max_new_tokens": 0}, {"num_beams": True}, {"num_beams": 2.0}):
+        with pytest.raises(ValueError):
+            TrOCREngine("org/trocr-base", **bad)
+
+
+class _RecordingOpenAIClient:
+    """Cliente OpenAI/AzureOpenAI falso que registra init y kwargs de `create`."""
+
+    instances: list[_RecordingOpenAIClient] = []
+
+    def __init__(self, kind: str, **init_kwargs: Any) -> None:
+        self.kind = kind
+        self.init_kwargs = init_kwargs
+        self.create_kwargs: dict[str, Any] | None = None
+        self.chat = types.SimpleNamespace(completions=types.SimpleNamespace(create=self._create))
+        _RecordingOpenAIClient.instances.append(self)
+
+    def _create(self, **kwargs: Any) -> Any:
+        self.create_kwargs = kwargs
+        message = types.SimpleNamespace(content='{"document_id": "d1"}', tool_calls=None)
+        return types.SimpleNamespace(
+            choices=[types.SimpleNamespace(message=message, finish_reason="stop")]
+        )
+
+
+def _install_fake_openai(monkeypatch: pytest.MonkeyPatch) -> None:
+    _RecordingOpenAIClient.instances.clear()
+    fake_openai = types.ModuleType("openai")
+    fake_openai.OpenAI = lambda **kw: _RecordingOpenAIClient("OpenAI", **kw)
+    fake_openai.AzureOpenAI = lambda **kw: _RecordingOpenAIClient("AzureOpenAI", **kw)
+    monkeypatch.setitem(sys.modules, "openai", fake_openai)
+
+
+_FOUNDRY_ENV = {
+    "FOUNDRY_API_KEY": "sk-foundry-secret-1234567890",
+    "FOUNDRY_DEPLOYMENT": "gpt-5-mini",
+}
+
+
+def test_foundry_v1_endpoint_uses_openai_base_url_and_omits_temperature(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_fake_openai(monkeypatch)
+    endpoint = "https://recurso.openai.azure.com/openai/v1/"
+    client = FoundryLLMClient(env={**_FOUNDRY_ENV, "FOUNDRY_ENDPOINT": endpoint})
+    response = client.chat([{"role": "user", "content": "hola"}])
+
+    (sdk,) = _RecordingOpenAIClient.instances
+    assert sdk.kind == "OpenAI"
+    assert sdk.init_kwargs["base_url"] == endpoint
+    assert sdk.init_kwargs["max_retries"] == 0
+    assert "api_version" not in sdk.init_kwargs
+    assert sdk.create_kwargs is not None
+    assert sdk.create_kwargs["model"] == "gpt-5-mini"
+    assert "temperature" not in sdk.create_kwargs
+    assert "max_tokens" not in sdk.create_kwargs
+    assert "max_completion_tokens" not in sdk.create_kwargs
+    assert response.content == '{"document_id": "d1"}'
+
+
+def test_foundry_classic_endpoint_uses_azure_openai_and_optional_params(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_fake_openai(monkeypatch)
+    env = {
+        **_FOUNDRY_ENV,
+        "FOUNDRY_ENDPOINT": "https://recurso.openai.azure.com",
+        "FOUNDRY_DEPLOYMENT": "gpt-4o-mini",
+    }
+    client = FoundryLLMClient(env=env, temperature=0.0, max_completion_tokens=512)
+    client.chat([{"role": "user", "content": "hola"}])
+
+    (sdk,) = _RecordingOpenAIClient.instances
+    assert sdk.kind == "AzureOpenAI"
+    assert sdk.init_kwargs["azure_endpoint"] == "https://recurso.openai.azure.com"
+    assert sdk.init_kwargs["api_version"]
+    assert sdk.create_kwargs is not None
+    assert sdk.create_kwargs["temperature"] == 0.0
+    assert sdk.create_kwargs["max_completion_tokens"] == 512
+    assert "max_tokens" not in sdk.create_kwargs
+
+
+def test_foundry_reasoning_deployment_never_sends_temperature(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_fake_openai(monkeypatch)
+    env = {**_FOUNDRY_ENV, "FOUNDRY_ENDPOINT": "https://recurso.openai.azure.com/openai/v1/"}
+    with pytest.warns(UserWarning, match="temperature"):
+        client = FoundryLLMClient(env=env, temperature=0.0, max_completion_tokens=256)
+    client.chat([{"role": "user", "content": "hola"}])
+
+    (sdk,) = _RecordingOpenAIClient.instances
+    assert sdk.create_kwargs is not None
+    assert "temperature" not in sdk.create_kwargs
+    assert sdk.create_kwargs["max_completion_tokens"] == 256
+
+    for bad in (0, -1, True, 1.5):
+        with pytest.raises(ValueError, match="max_completion_tokens"):
+            FoundryLLMClient(env=env, max_completion_tokens=bad)  # type: ignore[arg-type]
 
 
 def test_foundry_llm_client_env_only_and_secret_redaction(

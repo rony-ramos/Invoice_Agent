@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -15,7 +16,38 @@ from typing import Any
 
 DEFAULT_TOLERANCE = 0.02
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_DEFAULT_SCHEMA_PATH = Path(__file__).resolve().parents[3] / "data" / "schemas" / "invoice.json"
+_SCHEMA_RELATIVE_PATH = Path("data") / "schemas" / "invoice.json"
+# Ruta relativa al paquete (checkout o zip con `src/` y `data/schemas/`).
+_DEFAULT_SCHEMA_PATH = Path(__file__).resolve().parents[3] / _SCHEMA_RELATIVE_PATH
+SCHEMA_PATH_ENV_VAR = "INVOICE_SCHEMA_PATH"
+
+
+def resolve_schema_path(schema_path: Path | str | None = None) -> Path:
+    """Resuelve la ruta de `invoice.json`.
+
+    Orden: argumento explicito; variable de entorno `INVOICE_SCHEMA_PATH` (si esta definida
+    debe existir); ruta relativa al paquete; `Path.cwd() / data/schemas/invoice.json`
+    (paquete instalado con pip y ejecutado desde la raiz del repo, p. ej. en Colab).
+    """
+    if schema_path is not None:
+        return Path(schema_path).resolve()
+
+    env_value = os.environ.get(SCHEMA_PATH_ENV_VAR, "").strip()
+    if env_value:
+        env_path = Path(env_value).expanduser()
+        if not env_path.is_file():
+            raise FileNotFoundError(f"{SCHEMA_PATH_ENV_VAR} no apunta a un archivo: {env_path}")
+        return env_path.resolve()
+
+    candidates = (_DEFAULT_SCHEMA_PATH, Path.cwd() / _SCHEMA_RELATIVE_PATH)
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate.resolve()
+    raise FileNotFoundError(
+        "no se encontro data/schemas/invoice.json; define "
+        f"{SCHEMA_PATH_ENV_VAR} o ejecuta desde la raiz del repositorio. "
+        f"Rutas probadas: {[str(c) for c in candidates]}"
+    )
 
 
 @dataclass(frozen=True)
@@ -76,7 +108,7 @@ def validate_invoice(
     if tolerance < 0 or not math.isfinite(tolerance):
         raise ValueError("tolerance debe ser un numero finito >= 0")
 
-    target_schema = (schema_path or _DEFAULT_SCHEMA_PATH).resolve()
+    target_schema = resolve_schema_path(schema_path)
     schema = _load_schema(target_schema)
     validator = Draft202012Validator(schema, format_checker=Draft202012Validator.FORMAT_CHECKER)
 

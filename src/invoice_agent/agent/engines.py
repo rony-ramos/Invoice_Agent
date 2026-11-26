@@ -429,12 +429,21 @@ class TrOCREngine:
         model_id: str,
         revision: str | None = None,
         device: str | None = None,
+        *,
+        num_beams: int = 4,
+        max_new_tokens: int = 128,
     ) -> None:
         if not model_id or not isinstance(model_id, str):
             raise ValueError("model_id debe ser una cadena no vacia")
+        for name, value in (("num_beams", num_beams), ("max_new_tokens", max_new_tokens)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"{name} debe ser un entero >= 1")
         self.model_id = model_id
         self.revision = revision
         self.device = device
+        # Decodificacion explicita: sin max_new_tokens, generate() corta en 20 tokens por defecto.
+        self.num_beams = num_beams
+        self.max_new_tokens = max_new_tokens
         self._processor: Any = None
         self._model: Any = None
         self._resolved_device: str | None = None
@@ -442,7 +451,8 @@ class TrOCREngine:
     def __repr__(self) -> str:
         return (
             f"TrOCREngine(model_id={self.model_id!r}, "
-            f"revision={self.revision!r}, device={self.device!r})"
+            f"revision={self.revision!r}, device={self.device!r}, "
+            f"num_beams={self.num_beams!r}, max_new_tokens={self.max_new_tokens!r})"
         )
 
     def _ensure_loaded(self) -> tuple[Any, Any, str]:
@@ -491,6 +501,8 @@ class TrOCREngine:
         with torch.no_grad():
             outputs = model.generate(
                 pixel_values,
+                num_beams=self.num_beams,
+                max_new_tokens=self.max_new_tokens,
                 return_dict_in_generate=True,
                 output_scores=True,
             )

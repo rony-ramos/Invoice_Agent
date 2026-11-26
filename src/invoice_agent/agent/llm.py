@@ -6,12 +6,18 @@ import json
 import math
 import os
 import re
+import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
 DEFAULT_TIMEOUT_S = 30.0
 DEFAULT_API_VERSION = "2024-10-21"
+# Endpoints Foundry/Azure OpenAI v1 (`https://<recurso>.openai.azure.com/openai/v1/`): cliente
+# `OpenAI(base_url=...)` sin api-version. El resto usa `AzureOpenAI` con api-version.
+_V1_PATH_MARKER = "/openai/v1"
+# Familias de razonamiento que responden HTTP 400 si se envia `temperature`.
+_NO_TEMPERATURE_PREFIXES = ("gpt-5", "o1", "o3", "o4")
 
 _SENSITIVE_KEY_NAMES = frozenset(
     {
@@ -118,17 +124,33 @@ class FoundryLLMClient:
     """Cliente Azure AI Foundry compatible con OpenAI Chat Completions + Tools.
 
     Lee configuracion y credenciales exclusivamente desde variables de entorno.
+
+    - Endpoint con `/openai/v1` -> `openai.OpenAI(base_url=...)`; otro -> `openai.AzureOpenAI`.
+    - `temperature=None` (por defecto) no envia el parametro. En deployments `gpt-5*`, `o1*`,
+      `o3*` y `o4*` nunca se envia (esos modelos responden HTTP 400) y se emite un aviso.
+    - `max_completion_tokens`, si se indica, se envia con ese nombre (nunca `max_tokens`).
     """
 
     def __init__(
         self,
         *,
         timeout_s: float = DEFAULT_TIMEOUT_S,
-        temperature: float = 0.0,
+        temperature: float | None = None,
+        max_completion_tokens: int | None = None,
         env: Mapping[str, str] | None = None,
     ) -> None:
         if timeout_s <= 0 or not math.isfinite(timeout_s):
             raise ValueError("timeout_s debe ser mayor que cero")
+        if temperature is not None and (
+            isinstance(temperature, bool) or not math.isfinite(float(temperature))
+        ):
+            raise ValueError("temperature debe ser un numero finito o None")
+        if max_completion_tokens is not None and (
+            isinstance(max_completion_tokens, bool)
+            or not isinstance(max_completion_tokens, int)
+            or max_completion_tokens <= 0
+        ):
+            raise ValueError("max_completion_tokens debe ser un entero > 0 o None")
 
         source = os.environ if env is None else env
         endpoint = source.get("FOUNDRY_ENDPOINT", "").strip()
@@ -149,9 +171,20 @@ class FoundryLLMClient:
         self.deployment = deployment
         self.api_version = api_version
         self.timeout_s = float(timeout_s)
-        self.temperature = float(temperature)
+        self.temperature = None if temperature is None else float(temperature)
+        self.max_completion_tokens = max_completion_tokens
+        self.uses_v1_endpoint = _V1_PATH_MARKER in endpoint.lower()
+        if self.temperature is not None and self._rejects_temperature():
+            warnings.warn(
+                f"el deployment {deployment!r} no admite `temperature`; se omitira",
+                UserWarning,
+                stacklevel=2,
+            )
         self._api_key = api_key
         self._client: Any = None
+
+    def _rejects_temperature(self) -> bool:
+        return self.deployment.lower().startswith(_NO_TEMPERATURE_PREFIXES)
 
     def __repr__(self) -> str:
         return (
@@ -163,18 +196,26 @@ class FoundryLLMClient:
     def _ensure_client(self) -> Any:
         if self._client is None:
             try:
-                from openai import AzureOpenAI
+                import openai
             except ImportError as exc:
                 raise RuntimeError(
                     "el paquete `openai` es requerido para FoundryLLMClient (extra `agent`)"
                 ) from exc
-            self._client = AzureOpenAI(
-                azure_endpoint=self.endpoint,
-                api_key=self._api_key,
-                api_version=self.api_version,
-                timeout=self.timeout_s,
-                max_retries=0,
-            )
+            if self.uses_v1_endpoint:
+                self._client = openai.OpenAI(
+                    base_url=self.endpoint,
+                    api_key=self._api_key,
+                    timeout=self.timeout_s,
+                    max_retries=0,
+                )
+            else:
+                self._client = openai.AzureOpenAI(
+                    azure_endpoint=self.endpoint,
+                    api_key=self._api_key,
+                    api_version=self.api_version,
+                    timeout=self.timeout_s,
+                    max_retries=0,
+                )
         return self._client
 
     def chat(
@@ -187,9 +228,12 @@ class FoundryLLMClient:
         kwargs: dict[str, Any] = {
             "model": self.deployment,
             "messages": [dict(msg) for msg in messages],
-            "temperature": self.temperature,
             "timeout": self.timeout_s,
         }
+        if self.temperature is not None and not self._rejects_temperature():
+            kwargs["temperature"] = self.temperature
+        if self.max_completion_tokens is not None:
+            kwargs["max_completion_tokens"] = self.max_completion_tokens
         if tools:
             kwargs["tools"] = [dict(tool) for tool in tools]
 

@@ -3,8 +3,18 @@
 from __future__ import annotations
 
 import copy
+import shutil
+from pathlib import Path
 
-from invoice_agent.agent.validate import apply_validation, validate_invoice
+import pytest
+
+import invoice_agent.agent.validate as validate_module
+from invoice_agent.agent.validate import (
+    SCHEMA_PATH_ENV_VAR,
+    apply_validation,
+    resolve_schema_path,
+    validate_invoice,
+)
 
 
 def _sample_invoice() -> dict:
@@ -142,3 +152,39 @@ def test_boolean_in_numeric_field_is_rejected_safely() -> None:
     result = validate_invoice(invoice)
     assert result.valid is False
     assert result.schema_errors
+
+
+def test_schema_path_package_default_env_override_and_cwd_fallback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    package_schema = validate_module._DEFAULT_SCHEMA_PATH
+    monkeypatch.delenv(SCHEMA_PATH_ENV_VAR, raising=False)
+    assert resolve_schema_path() == package_schema.resolve()
+
+    # Variable de entorno explicita (p. ej. Colab con el paquete instalado).
+    custom = tmp_path / "custom" / "invoice.json"
+    custom.parent.mkdir()
+    shutil.copy(package_schema, custom)
+    monkeypatch.setenv(SCHEMA_PATH_ENV_VAR, str(custom))
+    assert resolve_schema_path() == custom.resolve()
+    assert validate_invoice(_sample_invoice()).valid is True
+
+    monkeypatch.setenv(SCHEMA_PATH_ENV_VAR, str(tmp_path / "missing.json"))
+    with pytest.raises(FileNotFoundError, match=SCHEMA_PATH_ENV_VAR):
+        resolve_schema_path()
+
+    # Paquete sin data/schemas (instalado con pip): respaldo en Path.cwd().
+    monkeypatch.delenv(SCHEMA_PATH_ENV_VAR)
+    monkeypatch.setattr(validate_module, "_DEFAULT_SCHEMA_PATH", tmp_path / "no" / "invoice.json")
+    repo_root = tmp_path / "repo"
+    (repo_root / "data" / "schemas").mkdir(parents=True)
+    shutil.copy(package_schema, repo_root / "data" / "schemas" / "invoice.json")
+    monkeypatch.chdir(repo_root)
+    assert resolve_schema_path() == (repo_root / "data" / "schemas" / "invoice.json").resolve()
+
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(FileNotFoundError, match="invoice.json"):
+        resolve_schema_path()
+
+    # El argumento explicito siempre gana.
+    assert resolve_schema_path(custom) == custom.resolve()
