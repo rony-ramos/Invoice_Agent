@@ -146,6 +146,34 @@ def test_additional_properties_false_rejects_extra_fields() -> None:
         assert result.schema_errors
 
 
+def test_invoice_without_key_fields_is_valid_but_needs_review() -> None:
+    empty = {
+        "document_id": "doc-empty",
+        "document_type": "invoice",
+        "extraction": {"engine": "rapidocr", "confidence": 0.8, "needs_review": False},
+    }
+    updated, result = apply_validation(empty)
+    assert result.valid is True
+    assert result.schema_errors == []
+    assert result.needs_review is True
+    assert any(
+        "faltan campos clave de factura" in w
+        and all(f in w for f in ("invoice_number", "issue_date", "total"))
+        for w in result.warnings
+    )
+    assert updated["extraction"]["needs_review"] is True
+
+
+def test_blank_key_field_counts_as_missing() -> None:
+    invoice = _sample_invoice()
+    invoice["invoice_number"] = "   "
+    result = validate_invoice(invoice)
+    assert result.valid is True
+    assert result.needs_review is True
+    assert any("invoice_number" in w for w in result.warnings)
+    assert not any("issue_date" in w for w in result.warnings)
+
+
 def test_boolean_in_numeric_field_is_rejected_safely() -> None:
     invoice = _sample_invoice()
     invoice["subtotal"] = True

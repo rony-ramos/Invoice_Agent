@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_TOLERANCE = 0.02
+# Campos minimos para dar una factura por extraida sin revision humana.
+KEY_INVOICE_FIELDS = ("invoice_number", "issue_date", "total")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SCHEMA_RELATIVE_PATH = Path("data") / "schemas" / "invoice.json"
 # Ruta relativa al paquete (checkout o zip con `src/` y `data/schemas/`).
@@ -198,13 +200,24 @@ def validate_invoice(
                         f"total ({total:.4f}) > {tolerance}"
                     )
 
+    # Una factura vacia puede cumplir el esquema (solo exige document_id), pero sin los
+    # campos clave no se puede dar por extraida: se marca para revision humana.
+    missing_key_fields = [
+        name
+        for name in KEY_INVOICE_FIELDS
+        if invoice.get(name) is None
+        or (isinstance(invoice.get(name), str) and not invoice[name].strip())
+    ]
+    if missing_key_fields:
+        warnings.append(f"faltan campos clave de factura: {', '.join(missing_key_fields)}")
+
     valid = not schema_errors and not arithmetic_errors
     return ValidationResult(
         valid=valid,
         schema_errors=schema_errors,
         arithmetic_errors=arithmetic_errors,
         warnings=warnings,
-        needs_review=not valid,
+        needs_review=not valid or bool(missing_key_fields),
     )
 
 
