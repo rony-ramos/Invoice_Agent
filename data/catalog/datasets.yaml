@@ -49,10 +49,18 @@ datasets:
       kind: roboflow
       workspace: shadow-kolqs
       project: handwritten-receipts-5dm3c
+      # La v1 se verifico en la pagina del dataset (N5B), pero `version` y `export_format` se
+      # dejan SIN fijar a proposito: `require_pinned` los exige, asi el pipeline sigue
+      # rechazando `ingest` mientras el dataset no tenga uso aprobado.
       version: pending_verification
       export_format: pending_verification
     role: candidate
-    intended_use: Recibos manuscritos para deteccion/lectura (uso previsto por el equipo, por confirmar)
+    intended_use: >-
+      Recibos manuscritos para deteccion de regiones. No se usa para entrenar ni evaluar TrOCR
+      (no tiene transcripciones y esta principalmente en ingles).
+    # Los campos de primer nivel siguen en `pending_verification`: alimentan los manifiestos de
+    # ingesta y una prueba (test_catalog_does_not_invent_unverified_facts) los fija hasta que un PR
+    # de `src/`/`tests/` promueva la verificacion. Lo verificado en N5B esta en `verified_by_team`.
     writing_type: pending_verification
     writing_origin: pending_verification
     writing_origin_expected: human
@@ -66,26 +74,51 @@ datasets:
       type: pending_verification
       transcriptions: pending_verification
     format: pending_verification
+    verified_by_team:
+      # Verificacion manual del equipo en N5B (noviembre de 2026) sobre la pagina de la v1 en
+      # Roboflow Universe. No se ingirio en Azure ni se versiono nada del dataset.
+      status: verified_on_source_page
+      version: 1
+      version_notes: v1 publicada en noviembre de 2025 por el autor `Shadow` (workspace shadow-kolqs).
+      license: CC-BY-4.0
+      samples: 1096
+      splits: {train: 1050, valid: 29, test: 17}
+      split_notes: >-
+        `train` contiene 1050 imagenes generadas por aumento a partir de 350 imagenes base. Las
+        imagenes aumentadas no son muestras independientes.
+      format: COCO
+      annotations: {type: object_detection_boxes, classes: [Store Name, Total], transcriptions: none}
+      language: Principalmente ingles (revision visual); no es un corpus en espanol.
+      writing_type: handwritten
+      writing_origin: human
+      pii_review: Muestra de 8 de las 17 imagenes de `test` revisada a mano fuera de Git, sin PII visible; el resto sin revisar.
     hashes:
       status: not_computed
     limitations:
-      - Licencia, idioma, cantidad de muestras y tipo de anotacion sin verificar.
+      - Solo 2 clases de caja (`Store Name`, `Total`) y ninguna transcripcion; no sirve para entrenar ni medir HTR (CER/WER).
+      - Principalmente en ingles; no aporta escritura manuscrita en espanol.
+      - "`train` esta aumentado (1050 imagenes a partir de 350 base): la cantidad efectiva de recibos distintos es mucho menor que 1096."
+      - PII revisada solo en una muestra de 8 de las 17 imagenes de `test`, fuera de Git, sin PII visible; el resto del dataset no se reviso.
       - El contrato de la API de exportacion de Roboflow esta sin verificar; la clave solo se admite por cabecera, nunca en la URL.
-      - Posible PII en recibos reales (nombres, firmas, direcciones) sin evaluar.
     ingestion:
       status: blocked
       pinned: false
       blocked_reason: >-
-        Fuera de la corrida del 2026-11-24 (aprobacion del usuario): requiere ROBOFLOW_API_KEY
-        desde Key Vault (secreto y rol `Key Vault Secrets User` aun no creados), version y formato
-        de exportacion sin fijar y contrato de la API sin verificar. No importar sin nueva aprobacion.
+        No ingerido ni usado para entrenar TrOCR: no tiene transcripciones (solo cajas COCO de
+        `Store Name` y `Total`) y esta principalmente en ingles, asi que no sirve para el objetivo
+        HTR en espanol. Ademas, fuera de la corrida del 2026-11-24 (aprobacion del usuario): requiere
+        ROBOFLOW_API_KEY desde Key Vault (secreto y rol `Key Vault Secrets User` aun no creados) y el
+        contrato de la API sin verificar. No importar sin nueva aprobacion.
       storage_target: azure (rg-invoice-agent-dev, contenedor `raw`; sin datos importados)
     verification:
-      status: pending_verification
+      status: partially_verified
       notes: >-
-        Confirmar en la pagina del dataset: tipo de anotacion (p. ej. cajas o
-        transcripciones), si existen transcripciones, idioma, licencia, cantidad
-        de imagenes y si la escritura es humana.
+        Verificado por el equipo en N5B (noviembre de 2026) sobre la v1 en la pagina de Roboflow
+        Universe: licencia CC BY 4.0, 1096 imagenes (train 1050 aumentadas desde 350 base, valid 29,
+        test 17), formato COCO con 2 clases (`Store Name`, `Total`) y sin transcripciones, idioma
+        principalmente ingles y escritura humana real. Se reviso a mano, fuera de Git, una muestra
+        de 8 de las 17 imagenes de `test` sin PII visible. Sin verificar: PII en el resto de imagenes
+        y procedencia de cada recibo. No se calcularon hashes porque no se ingirio.
 
   - id: DS-03
     name: Invoice Extraction Benchmark
@@ -189,11 +222,36 @@ datasets:
     writing_origin_expected: human
     language: pending_verification
     spanish_filtering:
+      # `pending` se refiere al indice derivado del pipeline de ingesta (contenedor `annotations`),
+      # que no se genero. El filtrado usado en los experimentos lo hizo el notebook 01.
       status: pending
       notes: >-
-        Filtrado del subconjunto en espanol pendiente. La seleccion de archivos por nombre
-        (`include_patterns`, shards `L<spa>`) reduce la descarga; no certifica el idioma del
-        contenido, que sigue sin verificar.
+        La seleccion de archivos por nombre (`include_patterns`, shards `L<spa>`) solo reduce la
+        descarga. El pipeline no genero el indice derivado de espanol. El filtrado usado en los
+        experimentos lo hace el notebook 01 (idioma declarado en la columna `language`,
+        `writing_type == handwritten`, texto NFC no vacio, imagen decodificable) y queda fijado en
+        `evaluation/splits/catmus_es_v1.json` (SHA-256
+        62cd0d2de17a8063a6b2b6211e1f08581365f8bb26f186d9a9f18ffaa5900931; solo indices y hashes).
+        Ver `verified_spanish_subset`.
+    verified_spanish_subset:
+      # Verificado en N1A/N5B leyendo los 2 shards `L<spa>` de la revision fijada.
+      status: verified
+      shards: 2
+      rows_total: 3230
+      rows_useful: 3165
+      discarded_by_reason: {not_handwritten: 65}
+      split_counts: {train: 2533, validation: 316, test: 316}
+      groups: 1
+      shelfmark: nobs_Araucania
+      period: siglo XIX (1850-1881), Araucania, Chile
+      period_notes: >-
+        El `C<18>` del nombre de los shards NO indica siglo XVIII: el contenido verificado es un unico
+        documento manuscrito en espanol de 1850-1881.
+      leakage_risk: high
+      leakage_notes: >-
+        Un solo `shelfmark`, por lo que la particion es aleatoria por linea: lineas de una misma pagina
+        o mano quedan en train y test. 34 de las 316 lineas de test tienen un texto identico en
+        train/validation.
     license: CC-BY-4.0
     license_evidence:
       status: declared_by_source_consistent
@@ -229,11 +287,12 @@ datasets:
       - Idiomas, cantidad de muestras y nivel de transcripcion sin verificar por revision humana.
       - Se importaron 4 de 213 archivos (581106655 bytes), a saber la ficha, `.gitattributes` y los 2 shards `L<spa>` de `data/train`. Los otros 209 quedaron `skipped` por `excluded_by_filter`; no se descargaron.
       - Los 2 shards tenian SHA-256 LFS en el listado y la ingesta lo verifico antes de confirmar el blob; la ficha y `.gitattributes` no lo tenian y solo cuentan con el hash calculado localmente.
-      - No hay conteo de filas ni de muestras en espanol, porque los parquet se guardaron como bytes originales sin leerlos ni decodificarlos.
+      - La ingesta no conto filas ni muestras en espanol, porque los parquet se guardaron como bytes originales sin leerlos ni decodificarlos. El conteo verificado lo hizo el notebook 01 (ver `verified_spanish_subset`).
       - La clasificacion de idioma del pipeline es heuristica y no certifica el idioma; el filtrado a espanol genera un indice derivado y requiere revision humana.
-      - Los identificadores de escritor pueden no existir o no ser fiables; sin ellos el riesgo de fuga entre particiones es `unknown`.
+      - No hay identificadores de escritor fiables; el unico agrupador es `shelfmark`, con un solo valor en espanol, asi que el riesgo de fuga entre particiones es `high` (no `unknown`).
       - El filtro por nombre solo encuentra 2 shards `L<spa>`, ambos en `data/train`; no hay shards `L<spa>` en `data/dev` ni `data/test`. La ficha declara filas en espanol en validacion (149) y test (152), que podrian estar en shards de otros idiomas y quedan fuera del filtro - sin verificar.
-      - Es un corpus de manuscritos modernos y contemporaneos para HTR, no de facturas comerciales; no presentarlo como corpus de facturas.
+      - Es un corpus de manuscritos para HTR, no de facturas comerciales; no presentarlo como corpus de facturas.
+      - El subconjunto en espanol usado (3165 lineas utiles de 3230) es un unico documento (`shelfmark` nobs_Araucania) manuscrito en el siglo XIX (1850-1881, Chile), no del siglo XVIII. Un solo documento y epoca, con `leakage_risk` high - los resultados de E01 no prueban generalizacion a recibos manuscritos modernos.
     ingestion:
       status: imported
       pinned: true
