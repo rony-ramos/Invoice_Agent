@@ -13,7 +13,12 @@ from typing import Any
 import pytest
 from PIL import Image
 
-from invoice_agent.agent.agent import InvoiceAgent
+from invoice_agent.agent.agent import (
+    _SYSTEM_PROMPT,
+    InvoiceAgent,
+    _extract_basic_fields,
+    _strip_nulls,
+)
 from invoice_agent.agent.engines import (
     PaddleEngine,
     Recognition,
@@ -21,7 +26,7 @@ from invoice_agent.agent.engines import (
     TrOCREngine,
     load_document_image,
 )
-from invoice_agent.agent.llm import FoundryLLMClient, LLMResponse, ToolCall
+from invoice_agent.agent.llm import DEFAULT_TIMEOUT_S, FoundryLLMClient, LLMResponse, ToolCall
 from invoice_agent.agent.policy import RoutingPolicy, route_line
 from invoice_agent.agent.tools import AgentToolbox
 
@@ -98,6 +103,7 @@ def _valid_invoice(doc_id: str = "doc-happy", total: float = 118.0) -> dict[str,
     return {
         "document_id": doc_id,
         "document_type": "invoice",
+        "invoice_number": "F001-00042",
         "currency": "PEN",
         "issue_date": "2026-05-01",
         "due_date": "2026-05-15",
@@ -361,6 +367,54 @@ def test_foundry_reasoning_deployment_never_sends_temperature(
             FoundryLLMClient(env=env, max_completion_tokens=bad)  # type: ignore[arg-type]
 
 
+def test_foundry_default_timeout_and_reasoning_effort_only_for_reasoning_models(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert DEFAULT_TIMEOUT_S == 90.0
+    _install_fake_openai(monkeypatch)
+    v1_env = {**_FOUNDRY_ENV, "FOUNDRY_ENDPOINT": "https://recurso.openai.azure.com/openai/v1/"}
+
+    client = FoundryLLMClient(env=v1_env)
+    assert client.timeout_s == 90.0
+    assert client.reasoning_effort == "low"
+    client.chat([{"role": "user", "content": "hola"}])
+    (sdk,) = _RecordingOpenAIClient.instances
+    assert sdk.init_kwargs["timeout"] == 90.0
+    assert sdk.create_kwargs is not None
+    assert sdk.create_kwargs["reasoning_effort"] == "low"
+    assert sdk.create_kwargs["timeout"] == 90.0
+    assert "temperature" not in sdk.create_kwargs
+
+    # gpt-4o-mini no es modelo de razonamiento: nunca recibe reasoning_effort.
+    _RecordingOpenAIClient.instances.clear()
+    classic_env = {
+        **_FOUNDRY_ENV,
+        "FOUNDRY_ENDPOINT": "https://recurso.openai.azure.com",
+        "FOUNDRY_DEPLOYMENT": "gpt-4o-mini",
+    }
+    FoundryLLMClient(env=classic_env).chat([{"role": "user", "content": "hola"}])
+    (sdk_4o,) = _RecordingOpenAIClient.instances
+    assert sdk_4o.create_kwargs is not None
+    assert "reasoning_effort" not in sdk_4o.create_kwargs
+
+    # None lo omite incluso en gpt-5-mini; valores no permitidos se rechazan.
+    _RecordingOpenAIClient.instances.clear()
+    FoundryLLMClient(env=v1_env, reasoning_effort=None).chat([{"role": "user", "content": "x"}])
+    (sdk_none,) = _RecordingOpenAIClient.instances
+    assert sdk_none.create_kwargs is not None
+    assert "reasoning_effort" not in sdk_none.create_kwargs
+
+    _RecordingOpenAIClient.instances.clear()
+    FoundryLLMClient(env=v1_env, reasoning_effort="minimal").chat(
+        [{"role": "user", "content": "x"}]
+    )
+    assert _RecordingOpenAIClient.instances[0].create_kwargs["reasoning_effort"] == "minimal"
+
+    for bad in ("extreme", "LOW", ""):
+        with pytest.raises(ValueError, match="reasoning_effort"):
+            FoundryLLMClient(env=v1_env, reasoning_effort=bad)
+
+
 def test_foundry_llm_client_env_only_and_secret_redaction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -580,3 +634,144 @@ def test_invoice_agent_respects_hard_max_steps_limit() -> None:
     assert invoice["extraction"]["needs_review"] is True
     assert trace[-1]["action"] == "deterministic_fallback"
     assert trace[-1]["reason"] == "max_steps_exceeded"
+
+
+def test_system_prompt_embeds_invoice_schema_keys_and_rules() -> None:
+    for key in (
+        "document_id",
+        "source_dataset_id",
+        "document_type",
+        "language",
+        "invoice_number",
+        "issue_date",
+        "due_date",
+        "currency",
+        "vendor",
+        "customer",
+        "line_items",
+        "unit_price",
+        "subtotal",
+        "tax_total",
+        "total",
+        "extraction",
+        "needs_review",
+    ):
+        assert key in _SYSTEM_PROMPT
+    assert "null" in _SYSTEM_PROMPT
+    assert "YYYY-MM-DD" in _SYSTEM_PROMPT
+    assert "validate_invoice" in _SYSTEM_PROMPT
+
+
+def test_strip_nulls_removes_none_and_empty_objects_without_mutating() -> None:
+    raw = {
+        "document_id": "doc-n",
+        "invoice_number": "INV-9",
+        "due_date": None,
+        "vendor": {"name": None, "tax_id": None},
+        "customer": {"name": "ACME", "address": None},
+        "line_items": [None, {"description": None}, {"description": "A", "amount": 10.0}],
+        "total": 0,
+        "extraction": {"engine": "x", "needs_review": False, "confidence": None},
+    }
+    original = json.loads(json.dumps(raw))
+    cleaned = _strip_nulls(raw)
+    assert raw == original
+    assert cleaned == {
+        "document_id": "doc-n",
+        "invoice_number": "INV-9",
+        "customer": {"name": "ACME"},
+        "line_items": [{"description": "A", "amount": 10.0}],
+        "total": 0,
+        "extraction": {"engine": "x", "needs_review": False},
+    }
+
+
+def test_invoice_agent_strips_llm_nulls_before_validation() -> None:
+    ocr = FakeOCREngine([TextRegion("r000", (0, 0, 20, 10), "Total 118.00", 0.95, "rapidocr")])
+    htr = FakeHTREngine()
+    with_nulls = {
+        **_valid_invoice("doc-null"),
+        "due_date": None,
+        "vendor": {"name": None, "tax_id": None, "address": None},
+        "line_items": None,
+    }
+    llm = ScriptedLLMClient(
+        [LLMResponse(tool_calls=(ToolCall("c-1", "validate_invoice", {"invoice": with_nulls}),))]
+    )
+    invoice, trace = InvoiceAgent(ocr, htr, llm_client=llm).run(
+        _make_rgb_image(32, 32), document_id="doc-null"
+    )
+    assert llm.calls == 1
+    assert trace[-1]["action"] == "tool:validate_invoice"
+    assert trace[-1]["result"]["valid"] is True
+    assert "due_date" not in invoice and "vendor" not in invoice and "line_items" not in invoice
+    assert None not in invoice.values()
+    assert invoice["extraction"]["needs_review"] is False
+
+    # Mismo caso cuando el LLM responde el JSON como contenido (con nulls) en lugar de tool.
+    llm_content = ScriptedLLMClient([LLMResponse(content=json.dumps(with_nulls))])
+    inv_content, _ = InvoiceAgent(ocr, htr, llm_client=llm_content).run(
+        _make_rgb_image(32, 32), document_id="doc-null"
+    )
+    assert "due_date" not in inv_content
+    assert inv_content["total"] == 118.0
+
+
+def test_deterministic_fallback_extracts_basic_fields_from_ocr_text() -> None:
+    ocr = FakeOCREngine(
+        [
+            TextRegion("r000", (0, 0, 40, 10), "ACME Corp", 0.97, "rapidocr"),
+            TextRegion("r001", (0, 10, 40, 20), "Invoice No. INV-2024-0042", 0.95, "rapidocr"),
+            TextRegion("r002", (0, 20, 40, 30), "Invoice Date: March 5, 2024", 0.94, "rapidocr"),
+            TextRegion("r003", (0, 30, 40, 40), "Due Date: 04/04/2024", 0.94, "rapidocr"),
+            TextRegion("r004", (0, 40, 40, 50), "Subtotal $1,000.00", 0.93, "rapidocr"),
+            TextRegion("r005", (0, 50, 40, 60), "Total Tax $180.00", 0.93, "rapidocr"),
+            TextRegion("r006", (0, 60, 40, 70), "Total Due: $1,180.50", 0.92, "rapidocr"),
+        ]
+    )
+    agent = InvoiceAgent(ocr, FakeHTREngine(), llm_client=None)
+    invoice, trace = agent.run(_make_rgb_image(64, 80), document_id="doc-fb")
+
+    assert invoice["invoice_number"] == "INV-2024-0042"
+    assert invoice["issue_date"] == "2024-03-05"
+    assert invoice["total"] == 1180.5
+    assert invoice["extraction"]["needs_review"] is True
+    assert trace[-1]["action"] == "deterministic_fallback"
+    assert trace[-1]["extracted_fields"] == ["invoice_number", "issue_date", "total"]
+    assert trace[-1]["validation"]["valid"] is True
+
+
+def test_deterministic_fallback_without_fields_keeps_needs_review() -> None:
+    ocr = FakeOCREngine([TextRegion("r000", (0, 0, 20, 10), "Gracias", 0.95, "rapidocr")])
+    invoice, trace = InvoiceAgent(ocr, FakeHTREngine(), llm_client=None).run(
+        _make_rgb_image(32, 32), document_id="doc-vacio"
+    )
+    assert not {"invoice_number", "issue_date", "total"} & invoice.keys()
+    assert invoice["extraction"]["needs_review"] is True
+    assert any("faltan campos clave" in w for w in trace[-1]["validation"]["warnings"])
+
+
+@pytest.mark.parametrize(
+    ("lines", "expected"),
+    [
+        (
+            ["Factura N° F001-00042", "Fecha de emision: 15/03/2026", "Importe Total S/ 1.234,50"],
+            {"invoice_number": "F001-00042", "issue_date": "2026-03-15", "total": 1234.5},
+        ),
+        (
+            ["INVOICE # 7781", "Date 2025-12-01", "Grand Total USD 99"],
+            {"invoice_number": "7781", "issue_date": "2025-12-01", "total": 99.0},
+        ),
+        (
+            ["Invoice Number: A-19", "12/31/2025", "Amount Due", "€ 2,500.00"],
+            {"invoice_number": "A-19", "issue_date": "2025-12-31", "total": 2500.0},
+        ),
+        (
+            ["Ref INV-77", "Subtotal 50.00", "Total Tax 9.00", "Total: 59.00"],
+            {"invoice_number": "INV-77", "total": 59.0},
+        ),
+        (["Invoice Date", "sin numeros"], {}),
+    ],
+)
+def test_extract_basic_fields_patterns(lines: list[str], expected: dict[str, Any]) -> None:
+    assert _extract_basic_fields(lines) == expected
