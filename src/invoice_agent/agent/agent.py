@@ -24,7 +24,8 @@ _SYSTEM_PROMPT = (
     "invoice.json y verificalo llamando a validate_invoice.\n\n"
     "ESQUEMA invoice.json (additionalProperties: false en la raiz y en cada objeto):\n"
     "- document_id: string (REQUERIDO; usa el document_id recibido)\n"
-    '- source_dataset_id: string con patron ^DS-[0-9]{2}$ (ej. "DS-03")\n'
+    "- source_dataset_id: string con patron ^DS-[0-9]{2}$ "
+    "(omite si el texto no indica un dataset)\n"
     '- document_type: "invoice" | "receipt" | "form" | "other"\n'
     '- language: codigo BCP-47 (ej. "en", "es")\n'
     "- invoice_number: string\n"

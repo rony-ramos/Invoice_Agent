@@ -662,6 +662,12 @@ def test_system_prompt_embeds_invoice_schema_keys_and_rules() -> None:
     assert "validate_invoice" in _SYSTEM_PROMPT
 
 
+def test_system_prompt_does_not_suggest_a_literal_dataset_id() -> None:
+    # Un ejemplo literal ("DS-03") inducia al LLM a copiarlo en facturas ajenas al benchmark.
+    assert "DS-03" not in _SYSTEM_PROMPT
+    assert "omite si el texto no indica un dataset" in _SYSTEM_PROMPT
+
+
 def test_strip_nulls_removes_none_and_empty_objects_without_mutating() -> None:
     raw = {
         "document_id": "doc-n",
