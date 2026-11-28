@@ -2,13 +2,15 @@
 
 Modulariza la logica probada en `notebooks/04_demo_gradio.ipynb`:
 
-- Pestana 1 (Extraccion): OCR (RapidOCR) + TrOCR-E01 + LLM Foundry opcional, imagen anotada,
-  resumen, tabla por region, `invoice.json`, validacion, traza y revision humana.
-- Pestana 2 (Transferencia HTR): TrOCR-E00 frente a TrOCR-E01 sobre una linea manuscrita,
-  con CER/WER si se indica la referencia.
+- Pestana 1 (Extraccion): OCR (RapidOCR) + TrOCR-E02 o TrOCR-E01 (a eleccion) + LLM Foundry
+  opcional, imagen anotada, resumen, tabla por region, `invoice.json`, validacion, traza y
+  revision humana.
+- Pestana 2 (Transferencia HTR): TrOCR-E00 frente a TrOCR-E01 y TrOCR-E02 sobre una linea
+  manuscrita, con CER/WER si se indica la referencia.
 
-Los motores pesados se crean de forma perezosa y thread-safe al primer uso; `TrOCR-E00` solo
-se crea si se usa la Pestana 2. `GET /healthz` responde sin tocar ningun motor.
+Los motores pesados se crean de forma perezosa y thread-safe al primer uso: la Pestana 1 solo
+crea el modelo HTR elegido y `TrOCR-E00` solo se crea si se usa la Pestana 2. `GET /healthz`
+responde sin tocar ningun motor.
 
 Toda la logica de negocio (`WebApp`) es independiente de Gradio y se prueba offline; Gradio
 y FastAPI se importan solo en `build_demo` / `create_asgi_app`.
@@ -36,7 +38,7 @@ from invoice_agent.agent.policy import RoutingPolicy
 from invoice_agent.agent.validate import validate_invoice
 from invoice_agent.evaluation.metrics import cer, wer
 from invoice_agent.web.annotations import AnnotationError, AnnotationStore
-from invoice_agent.web.config import WebAppConfig
+from invoice_agent.web.config import HTR_MODELS, WebAppConfig
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +54,13 @@ HTR_MAX_NEW_TOKENS = 128
 REGION_COLORS: dict[str, tuple[int, int, int]] = {
     "ocr": (31, 119, 180),
     "e01": (44, 160, 44),
+    "e02": (148, 103, 189),
     "e00": (255, 127, 14),
+}
+HTR_LABELS: dict[str, str] = {
+    "e00": "E00 — TrOCR-base",
+    "e01": "E01 — TrOCR-E01 (CATMuS-es)",
+    "e02": "E02 — TrOCR-E02 (facturas-es)",
 }
 REGION_HEADERS = ["region", "motor", "motivo", "texto", "confianza"]
 HTR_HEADERS = ["modelo", "transcripcion", "confianza", "latencia ms", "CER", "WER"]
@@ -168,11 +176,14 @@ def regions_from_trace(
     trace: Sequence[Mapping[str, Any]],
     e01_calls: Sequence[Recognition] = (),
     threshold: float = 0.75,
+    *,
+    primary_label: str = "e01",
 ) -> list[dict[str, Any]]:
     """Motor final y motivo por region a partir de la traza del agente.
 
     Las relecturas pedidas por el LLM se leen de la traza (`tool:read_handwritten`); las del
-    respaldo determinista se emparejan con las ultimas llamadas registradas de E01.
+    respaldo determinista se emparejan con las ultimas llamadas registradas del HTR ajustado.
+    `primary_label` es el modelo que ocupa el puesto `e01` del agente (`e01` o `e02`).
     """
     ocr_step = next((s for s in trace if s.get("action") == "ocr_document"), {})
     regions: dict[str, dict[str, Any]] = {}
@@ -206,12 +217,13 @@ def regions_from_trace(
         result = step.get("result") or {}
         if action == "tool:read_handwritten" and isinstance(result, Mapping) and result.get("ok"):
             model = (step.get("arguments") or {}).get("model", "e01")
+            motor = "e00" if model == "base" else primary_label
             for res in result.get("results") or []:
                 reg = regions.get(str(res.get("region_id")))
                 if reg is not None:
                     reg.update(
-                        motor="e00" if model == "base" else "e01",
-                        motivo=f"LLM pidió relectura {model} (conf OCR {reg['conf_ocr']:.2f})",
+                        motor=motor,
+                        motivo=f"LLM pidió relectura {motor} (conf OCR {reg['conf_ocr']:.2f})",
                         texto=str(res.get("text") or ""),
                         confianza=float(res.get("confidence", 0.0)),
                     )
@@ -222,7 +234,7 @@ def regions_from_trace(
                 reg = regions.get(str(rid))
                 if reg is not None:
                     reg.update(
-                        motor="e01",
+                        motor=primary_label,
                         motivo=f"política: conf OCR {reg['conf_ocr']:.2f} < {threshold} o vacío",
                         texto=rec.text,
                         confianza=float(rec.confidence),
@@ -235,7 +247,7 @@ def regions_from_trace(
 
 
 def draw_regions(image: Any, regions: Sequence[Mapping[str, Any]]) -> Any:
-    """Copia de `image` con una caja por region coloreada segun el motor (ocr/e01/e00)."""
+    """Copia de `image` con una caja por region coloreada segun el motor (ocr/e01/e02/e00)."""
     from PIL import ImageDraw
 
     out = image.convert("RGB").copy()
@@ -331,7 +343,11 @@ class _LazySlot:
 
 
 class EngineRegistry:
-    """Crea los motores al primer uso (thread-safe). E00 solo si se usa la Pestana 2."""
+    """Crea los motores al primer uso (thread-safe), cada uno en su propio slot perezoso.
+
+    E01 y E02 solo se crean si se eligen (Pestana 1) o se comparan (Pestana 2); E00 solo en la
+    Pestana 2.
+    """
 
     def __init__(
         self,
@@ -361,6 +377,11 @@ class EngineRegistry:
                 trocr_factory(config.hf_hub_repo, config.e01_revision), "TrOCR-E01"
             )
         )
+        self._e02 = _LazySlot(
+            lambda: _ensure_no_remote_code(
+                trocr_factory(config.e02_hub_repo, config.e02_revision), "TrOCR-E02"
+            )
+        )
         self._e00 = _LazySlot(
             lambda: _ensure_no_remote_code(
                 trocr_factory(config.e00_model_id, config.e00_revision), "TrOCR-E00"
@@ -374,8 +395,18 @@ class EngineRegistry:
     def e01(self) -> Any:
         return self._e01.get()
 
+    def e02(self) -> Any:
+        return self._e02.get()
+
     def e00(self) -> Any:
         return self._e00.get()
+
+    def htr(self, model: str) -> Any:
+        """Motor HTR por nombre (`e00`, `e01` o `e02`); crea solo ese."""
+        slots = {"e00": self._e00, "e01": self._e01, "e02": self._e02}
+        if model not in slots:
+            raise ValueError(f"modelo HTR desconocido: {model!r}")
+        return slots[model].get()
 
     def llm(self) -> Any:
         return self._llm.get()
@@ -385,6 +416,7 @@ class EngineRegistry:
         return {
             "ocr": self._ocr.loaded,
             "e01": self._e01.loaded,
+            "e02": self._e02.loaded,
             "e00": self._e00.loaded,
             "llm": self._llm.loaded,
         }
@@ -455,11 +487,22 @@ class WebApp:
             f"{PII_WARNING_MD}\n\n"
             f"**Modo:** {cfg.llm_mode_label} · **OCR:** RapidOCR (PP-OCR ONNX) · "
             f"**Umbral de relectura HTR:** {cfg.policy_threshold}  \n"
+            f"**HTR por defecto:** TrOCR-{cfg.default_htr_model.upper()}  \n"
+            f"**TrOCR-E02:** `{cfg.e02_hub_repo}@{cfg.e02_revision[:12]}` · "
             f"**TrOCR-E01:** `{cfg.hf_hub_repo}@{cfg.e01_revision[:12]}` · "
             f"**TrOCR-E00:** `{cfg.e00_model_id}`"
             + (f"`@{cfg.e00_revision[:12]}`" if cfg.e00_revision else " (rama principal)")
             + f"  \n**Anotaciones:** {cfg.storage_mode_label}"
         )
+
+    def resolve_htr_model(self, htr_model: Any = None) -> str:
+        """`e01`/`e02` elegido en la UI o el de `DEFAULT_HTR_MODEL` si no se indica."""
+        if htr_model is None or (isinstance(htr_model, str) and not htr_model.strip()):
+            return self.config.default_htr_model
+        value = str(htr_model).strip().lower()
+        if value not in HTR_MODELS:
+            raise UserFacingError("Modelo HTR no válido: elige E02 o E01.")
+        return value
 
     # -- entrada ---------------------------------------------------------------------
 
@@ -497,14 +540,21 @@ class WebApp:
 
     # -- Pestana 1 -------------------------------------------------------------------
 
-    def process_document(self, image: Any = None, file_value: Any = None) -> DocumentResult:
+    def process_document(
+        self,
+        image: Any = None,
+        file_value: Any = None,
+        htr_model: Any = None,
+    ) -> DocumentResult:
+        htr_name = self.resolve_htr_model(htr_model)
         document = self.load_input(image, file_value)
         ocr_engine = self.registry.ocr()
-        e01 = RecordingEngine(self.registry.e01())
+        # El modelo elegido ocupa el puesto `e01` (HTR ajustado) del agente.
+        htr = RecordingEngine(self.registry.htr(htr_name))
         llm_client = self.registry.llm()
         agent = InvoiceAgent(
             ocr_engine,
-            e01,
+            htr,
             htr_base_engine=None,  # E00 solo en la Pestana 2 (ahorra RAM y cold start)
             llm_client=llm_client,
             policy=RoutingPolicy(confidence_threshold=self.config.policy_threshold),
@@ -517,7 +567,9 @@ class WebApp:
         latency_s = time.perf_counter() - start
 
         validation = validate_invoice(invoice).to_dict()
-        regions = regions_from_trace(trace, e01.calls, self.config.policy_threshold)
+        regions = regions_from_trace(
+            trace, htr.calls, self.config.policy_threshold, primary_label=htr_name
+        )
         used_llm = any(s.get("action") == "llm_turn" for s in trace)
         fallback = next(
             (s.get("reason") for s in trace if s.get("action") == "deterministic_fallback"), None
@@ -544,6 +596,7 @@ class WebApp:
         needs_review = (invoice.get("extraction") or {}).get("needs_review")
         summary = (
             f"**Ruta:** {route}" + (f" (motivo: `{fallback}`)" if fallback else "") + "  \n"
+            f"**Modelo HTR:** TrOCR-{htr_name.upper()} · "
             f"**Regiones:** {len(regions)} · **Relecturas HTR:** {rereads} · "
             f"**Latencia:** {latency_s:.1f} s  \n"
             f"**Validación:** {'✅ válida' if validation['valid'] else '❌ con errores'} · "
@@ -614,7 +667,10 @@ class WebApp:
     # -- Pestana 2 -------------------------------------------------------------------
 
     def compare_htr(self, image: Any, reference: str | None = None) -> list[list[Any]]:
-        """Tabla E00 vs E01: transcripcion, confianza, latencia y (con referencia) CER/WER."""
+        """Tabla E00 vs E01 vs E02: transcripcion, confianza, latencia y CER/WER (con referencia).
+
+        Cada modelo se crea justo antes de usarlo (carga perezosa), en orden E00, E01, E02.
+        """
         if image is None:
             raise UserFacingError("Sube el recorte de una línea manuscrita.")
         try:
@@ -623,11 +679,9 @@ class WebApp:
             raise UserFacingError("No se pudo abrir la imagen de la línea.") from exc
         ref = (reference or "").strip()
         rows: list[list[Any]] = []
-        for label, engine in (
-            ("E00 — TrOCR-base", self.registry.e00()),
-            ("E01 — TrOCR-E01 (CATMuS-es)", self.registry.e01()),
-        ):
-            rec = engine.recognize(line)
+        for model in ("e00", "e01", "e02"):
+            label = HTR_LABELS[model]
+            rec = self.registry.htr(model).recognize(line)
             rows.append(
                 [
                     label,
@@ -665,8 +719,8 @@ def build_demo(webapp: WebApp) -> Any:
     """Construye la interfaz Gradio (sin lanzarla)."""
     import gradio as gr
 
-    def on_process(image: Any, file_value: Any) -> tuple[Any, ...]:
-        res: DocumentResult = _ui_call(webapp.process_document, image, file_value)
+    def on_process(image: Any, file_value: Any, htr_model: Any) -> tuple[Any, ...]:
+        res: DocumentResult = _ui_call(webapp.process_document, image, file_value, htr_model)
         d = res.review_defaults
         return (
             res.annotated_image,
@@ -709,12 +763,20 @@ def build_demo(webapp: WebApp) -> Any:
                         file_types=[".pdf", ".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff"],
                         type="filepath",
                     )
+                    htr_choice = gr.Radio(
+                        choices=[("TrOCR-E02 (facturas-es)", "e02"), ("TrOCR-E01", "e01")],
+                        value=webapp.config.default_htr_model,
+                        label="Modelo HTR para relecturas manuscritas",
+                    )
                     with gr.Row():
                         example_btn = gr.Button("Cargar factura ficticia (ES)")
                         process_btn = gr.Button("Procesar con el agente", variant="primary")
                 with gr.Column():
                     doc_annotated = gr.Image(
-                        label="Regiones: azul = OCR, verde = TrOCR-E01, naranja = TrOCR-E00",
+                        label=(
+                            "Regiones: azul = OCR, verde = TrOCR-E01, morado = TrOCR-E02, "
+                            "naranja = TrOCR-E00"
+                        ),
                         interactive=False,
                     )
                     doc_summary = gr.Markdown()
@@ -758,9 +820,10 @@ def build_demo(webapp: WebApp) -> Any:
                 rev_record,
                 rev_file,
             ]
-            process_btn.click(on_process, [doc_image, doc_file], process_outputs)
+            process_inputs = [doc_image, doc_file, htr_choice]
+            process_btn.click(on_process, process_inputs, process_outputs)
             example_btn.click(on_load_example, None, [doc_image, doc_file]).then(
-                on_process, [doc_image, doc_file], process_outputs
+                on_process, process_inputs, process_outputs
             )
             save_btn.click(
                 on_save,
@@ -768,19 +831,22 @@ def build_demo(webapp: WebApp) -> Any:
                 [rev_status, rev_record, rev_file],
             )
 
-        with gr.Tab("2 · Transferencia HTR (E00 vs E01)"):
+        with gr.Tab("2 · Transferencia HTR (E00 vs E01 vs E02)"):
             gr.Markdown(
-                "Compara TrOCR-base (E00) con TrOCR-E01 ajustado en CATMuS-es sobre el recorte "
-                "de **una línea** manuscrita. La primera vez se descargan ambos modelos."
+                "Compara TrOCR-base (E00), TrOCR-E01 (ajustado en CATMuS-es) y TrOCR-E02 "
+                "(ajustado además en facturas en español) sobre el recorte de **una línea** "
+                "manuscrita. La primera vez se descarga cada modelo (fijado por commit SHA)."
             )
             with gr.Row():
                 with gr.Column():
                     line_image = gr.Image(type="pil", label="Línea manuscrita")
                     line_ref = gr.Textbox(label="Texto de referencia (opcional, para CER/WER)")
-                    line_btn = gr.Button("Comparar E00 y E01", variant="primary")
+                    line_btn = gr.Button("Comparar E00, E01 y E02", variant="primary")
                 with gr.Column():
                     line_out = gr.Dataframe(
-                        headers=HTR_HEADERS, label="TrOCR-E00 frente a TrOCR-E01", wrap=True
+                        headers=HTR_HEADERS,
+                        label="TrOCR-E00 frente a TrOCR-E01 y TrOCR-E02",
+                        wrap=True,
                     )
             line_btn.click(on_compare, [line_image, line_ref], [line_out])
 
@@ -829,6 +895,7 @@ def create_asgi_app(
 
 __all__ = [
     "HTR_HEADERS",
+    "HTR_LABELS",
     "REGION_COLORS",
     "REGION_HEADERS",
     "DocumentResult",

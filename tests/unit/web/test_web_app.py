@@ -46,6 +46,8 @@ from invoice_agent.web.app import (
 from invoice_agent.web.config import (
     DEFAULT_E00_MODEL_ID,
     DEFAULT_E01_REVISION,
+    DEFAULT_E02_HUB_REPO,
+    DEFAULT_E02_REVISION,
     DEFAULT_HF_HUB_REPO,
     ConfigError,
 )
@@ -138,9 +140,10 @@ class Factories:
     """Factorias contadoras para verificar la carga perezosa."""
 
     def __init__(self, *, llm: Any = None, llm_error: Exception | None = None) -> None:
-        self.counts = {"ocr": 0, "e01": 0, "e00": 0, "llm": 0}
+        self.counts = {"ocr": 0, "e01": 0, "e02": 0, "e00": 0, "llm": 0}
         self.ocr_engine = FakeOCR()
         self.e01_engine = FakeHTR("hola mundo", "fake-e01")
+        self.e02_engine = FakeHTR("hola mundo!", "fake-e02")
         self.e00_engine = FakeHTR("hola mundo cruel", "fake-e00")
         self.llm = llm
         self.llm_error = llm_error
@@ -153,6 +156,10 @@ class Factories:
         if model_id == DEFAULT_E00_MODEL_ID:
             self.counts["e00"] += 1
             return self.e00_engine
+        if model_id == DEFAULT_E02_HUB_REPO:
+            self.counts["e02"] += 1
+            assert revision == DEFAULT_E02_REVISION
+            return self.e02_engine
         self.counts["e01"] += 1
         assert revision == DEFAULT_E01_REVISION
         return self.e01_engine
@@ -236,6 +243,9 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         "E00_REVISION",
         "HF_HUB_REPO",
         "E00_MODEL_ID",
+        "E02_HUB_REPO",
+        "E02_REVISION",
+        "DEFAULT_HTR_MODEL",
         "LLM_VISION",
     ):
         monkeypatch.delenv(name, raising=False)
@@ -273,6 +283,9 @@ def test_config_defaults() -> None:
     assert cfg.e01_revision == DEFAULT_E01_REVISION
     assert cfg.e00_model_id == "microsoft/trocr-base-handwritten"
     assert cfg.e00_revision is None
+    assert cfg.e02_hub_repo == DEFAULT_E02_HUB_REPO == "prxhh/invoice-agent-trocr-e02-invoices-es"
+    assert cfg.e02_revision == DEFAULT_E02_REVISION == "b41fe56d01558c5d4c087d76dce76c5e902dd9d4"
+    assert cfg.default_htr_model == "e02"
     assert cfg.storage_enabled is False
     assert cfg.foundry_configured is False
     assert "Respaldo determinista" in cfg.llm_mode_label
@@ -294,6 +307,28 @@ def test_config_reads_overrides() -> None:
     assert cfg.e00_revision == "b" * 40
     assert cfg.hf_hub_repo == "org/otro-modelo"
     assert cfg.storage_enabled is True
+
+
+def test_config_reads_e02_overrides_pinned_by_sha() -> None:
+    cfg = _config(E02_HUB_REPO="org/e02-alt", E02_REVISION="c" * 40, DEFAULT_HTR_MODEL="E01")
+    assert (cfg.e02_hub_repo, cfg.e02_revision) == ("org/e02-alt", "c" * 40)
+    assert cfg.default_htr_model == "e01"
+    assert "c" * 40 in repr(cfg)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("E02_REVISION", "main"),
+        ("E02_REVISION", "B" * 40),
+        ("E02_HUB_REPO", "sin-barra"),
+        ("DEFAULT_HTR_MODEL", "e00"),
+        ("DEFAULT_HTR_MODEL", "e03"),
+    ],
+)
+def test_config_rejects_invalid_e02_settings(name: str, value: str) -> None:
+    with pytest.raises(ConfigError, match=name):
+        WebAppConfig.from_env({name: value})
 
 
 @pytest.mark.parametrize("port", ["0", "65536", "-1", "abc", "80.5"])
@@ -408,29 +443,77 @@ def test_healthz_ok_without_instantiating_engines(no_network: None) -> None:
     assert response.json() == {"status": "ok"}
     # Gradio sigue montado en `/` sin cargar motores.
     assert client.get("/").status_code == 200
-    assert registry.status() == {"ocr": False, "e01": False, "e00": False, "llm": False}
+    assert registry.status() == {
+        "ocr": False,
+        "e01": False,
+        "e02": False,
+        "e00": False,
+        "llm": False,
+    }
 
 
-def test_tab1_does_not_load_e00_and_tab2_loads_e00_and_e01() -> None:
+def test_tab1_loads_only_the_chosen_htr_and_tab2_loads_e00_e01_e02() -> None:
     factories = Factories()
     webapp = _webapp(factories)
 
     webapp.process_document(make_fictitious_invoice())
-    assert factories.counts == {"ocr": 1, "e01": 1, "e00": 0, "llm": 1}
+    assert factories.counts == {"ocr": 1, "e01": 0, "e02": 1, "e00": 0, "llm": 1}
     assert webapp.registry.status()["e00"] is False
+    assert webapp.registry.status()["e01"] is False
 
     webapp.process_document(make_fictitious_invoice())
     assert factories.counts["ocr"] == 1, "los motores se crean una sola vez"
+    assert factories.counts["e02"] == 1
 
     webapp.compare_htr(Image.new("RGB", (200, 40), "white"), "hola mundo")
-    assert factories.counts == {"ocr": 1, "e01": 1, "e00": 1, "llm": 1}
+    assert factories.counts == {"ocr": 1, "e01": 1, "e02": 1, "e00": 1, "llm": 1}
+
+
+def test_tab1_can_use_e01_instead_of_the_default_e02() -> None:
+    factories = Factories()
+    factories.e01_engine = FakeHTR("F001-000123", "fake-e01")
+    webapp = _webapp(factories)
+
+    res = webapp.process_document(make_fictitious_invoice(), None, "E01")
+
+    assert factories.counts == {"ocr": 1, "e01": 1, "e02": 0, "e00": 0, "llm": 1}
+    assert {row[0]: row[1] for row in res.region_rows}["r002"] == "e01"
+    assert "TrOCR-E01" in res.summary_md
+    with pytest.raises(UserFacingError, match="Modelo HTR"):
+        webapp.process_document(make_fictitious_invoice(), None, "e00")
+
+
+def test_tab1_default_htr_model_is_configurable() -> None:
+    factories = Factories()
+    webapp = _webapp(factories, DEFAULT_HTR_MODEL="e01")
+    res = webapp.process_document(make_fictitious_invoice())
+    assert factories.counts["e01"] == 1 and factories.counts["e02"] == 0
+    assert "TrOCR-E01" in res.summary_md
 
 
 def test_tab2_alone_never_loads_ocr_or_llm() -> None:
     factories = Factories()
     webapp = _webapp(factories)
     webapp.compare_htr(Image.new("RGB", (200, 40), "white"))
-    assert factories.counts == {"ocr": 0, "e01": 1, "e00": 1, "llm": 0}
+    assert factories.counts == {"ocr": 0, "e01": 1, "e02": 1, "e00": 1, "llm": 0}
+
+
+def test_tab2_loads_each_model_only_when_it_is_used() -> None:
+    order: list[str] = []
+
+    class Tracking(FakeHTR):
+        def recognize(self, image: Any) -> Recognition:
+            order.append(f"use:{self.engine}")
+            return super().recognize(image)
+
+    def trocr(model_id: str, revision: str | None) -> FakeHTR:
+        name = {DEFAULT_E00_MODEL_ID: "e00", DEFAULT_E02_HUB_REPO: "e02"}.get(model_id, "e01")
+        order.append(f"load:{name}")
+        return Tracking("x", name)
+
+    registry = EngineRegistry(WebAppConfig.from_env({}), trocr_factory=trocr)
+    WebApp(registry.config, registry=registry).compare_htr(Image.new("RGB", (200, 40), "white"))
+    assert order == ["load:e00", "use:e00", "load:e01", "use:e01", "load:e02", "use:e02"]
 
 
 def test_engine_registry_is_thread_safe() -> None:
@@ -461,16 +544,20 @@ def test_registry_rejects_trocr_with_remote_code() -> None:
         registry.e01()
     with pytest.raises(RuntimeError, match="trust_remote_code=False"):
         registry.e00()
+    with pytest.raises(RuntimeError, match="trust_remote_code=False"):
+        registry.e02()
 
 
 def test_default_trocr_factory_pins_revision_and_disables_remote_code() -> None:
     # Construir TrOCREngine no descarga nada: los pesos se cargan al primer recognize().
     e01 = _default_trocr_factory(DEFAULT_HF_HUB_REPO, DEFAULT_E01_REVISION)
+    e02 = _default_trocr_factory(DEFAULT_E02_HUB_REPO, DEFAULT_E02_REVISION)
     e00 = _default_trocr_factory(DEFAULT_E00_MODEL_ID, None)
-    for engine in (e01, e00):
+    for engine in (e01, e02, e00):
         assert engine.trust_remote_code is False
         assert engine._model is None
     assert e01.revision == DEFAULT_E01_REVISION
+    assert e02.revision == DEFAULT_E02_REVISION == "b41fe56d01558c5d4c087d76dce76c5e902dd9d4"
     assert (e01.num_beams, e01.max_new_tokens) == (4, 128)
 
 
@@ -480,7 +567,7 @@ def test_default_trocr_factory_pins_revision_and_disables_remote_code() -> None:
 def test_tab1_full_flow_with_fake_llm() -> None:
     llm = FakeLLM()
     factories = Factories(llm=llm)
-    factories.e01_engine = FakeHTR("F001-000123")
+    factories.e02_engine = FakeHTR("F001-000123")
     webapp = _webapp(factories)
 
     res = webapp.process_document(make_fictitious_invoice())
@@ -502,7 +589,7 @@ def test_tab1_full_flow_with_fake_llm() -> None:
         "total": "87.20",
     }
     by_region = {row[0]: row for row in res.region_rows}
-    assert by_region["r002"][1] == "e01"
+    assert by_region["r002"][1] == "e02"
     assert by_region["r002"][3] == "F001-000123"
     assert "LLM pidió relectura" in by_region["r002"][2]
     assert "**Ruta:** LLM Foundry" in res.summary_md
@@ -517,7 +604,7 @@ def test_tab1_full_flow_with_fake_llm() -> None:
 def test_tab1_text_only_mode_and_cross_check_flags_unsupported_number() -> None:
     llm = FakeLLM(invoice_number="F001-000128")
     factories = Factories(llm=llm)
-    factories.e01_engine = FakeHTR("F001-000123")
+    factories.e02_engine = FakeHTR("F001-000123")
     webapp = _webapp(factories, LLM_VISION="false")
 
     res = webapp.process_document(make_fictitious_invoice())
@@ -532,7 +619,7 @@ def test_tab1_text_only_mode_and_cross_check_flags_unsupported_number() -> None:
 
 def test_tab1_degraded_flow_without_llm_uses_deterministic_fallback() -> None:
     factories = Factories(llm=None)
-    factories.e01_engine = FakeHTR("F001-000123")
+    factories.e02_engine = FakeHTR("F001-000123")
     webapp = _webapp(factories)
 
     res = webapp.process_document(make_fictitious_invoice())
@@ -544,7 +631,7 @@ def test_tab1_degraded_flow_without_llm_uses_deterministic_fallback() -> None:
     assert res.invoice["total"] == pytest.approx(87.2)
     assert res.invoice["extraction"]["needs_review"] is True
     motors = {row[0]: row[1] for row in res.region_rows}
-    assert motors["r002"] == "e01"
+    assert motors["r002"] == "e02"
     assert motors["r000"] == "ocr"
     assert "respaldo determinista" in res.summary_md
     assert res.cross_check is None
@@ -572,6 +659,8 @@ def test_header_shows_mode_revision_and_pii_warning() -> None:
     assert "LLM Foundry + visión" in header
     assert "gpt-5-mini" in header
     assert DEFAULT_E01_REVISION[:12] in header
+    assert DEFAULT_E02_REVISION[:12] in header
+    assert "HTR por defecto:** TrOCR-E02" in header
     assert "No subas facturas reales" in header
     assert "PII" in header
     assert "k-secret" not in header
@@ -600,6 +689,7 @@ def test_draw_regions_colors_boxes_by_engine_without_mutating_input() -> None:
     assert out.getpixel((10, 25)) == REGION_COLORS["ocr"]
     assert out.getpixel((80, 25)) == REGION_COLORS["e01"]
     assert out.getpixel((140, 90)) == REGION_COLORS["e00"]
+    assert REGION_COLORS["e02"] not in (REGION_COLORS["e01"], REGION_COLORS["e00"])
     assert out.getpixel((100, 90)) == (255, 255, 255)
 
 
@@ -722,6 +812,8 @@ def test_regions_from_trace_pairs_fallback_rereads_with_e01_calls() -> None:
     assert regions["a"]["motor"] == "e01"
     assert regions["a"]["texto"] == "F001"
     assert regions["b"]["motor"] == "ocr"
+    as_e02 = regions_from_trace(trace, calls, 0.75, primary_label="e02")
+    assert {r["region_id"]: r["motor"] for r in as_e02} == {"a": "e02", "b": "ocr"}
 
 
 def test_ui_call_turns_errors_into_gradio_errors_without_tracebacks() -> None:
@@ -752,7 +844,8 @@ def test_ui_call_turns_errors_into_gradio_errors_without_tracebacks() -> None:
 def test_tab2_compare_with_reference_reports_exact_cer_wer() -> None:
     rows = _webapp(Factories()).compare_htr(Image.new("RGB", (200, 40), "white"), " hola mundo ")
     by_model = {row[0].split(" ")[0]: row for row in rows}
-    e00, e01 = by_model["E00"], by_model["E01"]
+    assert list(by_model) == ["E00", "E01", "E02"]
+    e00, e01, e02 = by_model["E00"], by_model["E01"], by_model["E02"]
     assert e00[1] == "hola mundo cruel"
     assert e01[1] == "hola mundo"
     # E00: inserta " cruel" (6 caracteres sobre 10) y 1 palabra sobre 2.
@@ -761,12 +854,17 @@ def test_tab2_compare_with_reference_reports_exact_cer_wer() -> None:
     assert (e01[4], e01[5]) == (0.0, 0.0)
     assert e01[2] == 0.91
     assert e01[3] == 12.5
+    # E02: "hola mundo!" inserta 1 caracter sobre 10; la palabra "mundo!" difiere.
+    assert e02[1] == "hola mundo!"
+    assert e02[4] == 0.1 == round(cer("hola mundo", "hola mundo!"), 4)
+    assert e02[5] == 0.5 == round(wer("hola mundo", "hola mundo!"), 4)
+    assert all(isinstance(row[3], float) for row in rows), "latencia por modelo"
 
 
 @pytest.mark.parametrize("reference", [None, "", "   "])
 def test_tab2_compare_without_reference_omits_cer_wer(reference: str | None) -> None:
     rows = _webapp(Factories()).compare_htr(Image.new("RGB", (200, 40), "white"), reference)
-    assert len(rows) == 2
+    assert len(rows) == 3
     assert all(row[4] is None and row[5] is None for row in rows)
     assert all(row[1] for row in rows)
 
@@ -778,6 +876,7 @@ def test_tab2_empty_or_corrupt_line_is_a_friendly_error() -> None:
     with pytest.raises(UserFacingError, match="No se pudo abrir"):
         webapp.compare_htr(b"no-es-imagen", "ref")
     assert webapp.registry.status()["e00"] is False
+    assert webapp.registry.status()["e02"] is False
 
 
 # --- AnnotationStore ------------------------------------------------------------------------
@@ -989,7 +1088,7 @@ def test_webapp_save_review_errors_are_friendly() -> None:
 
 def test_end_to_end_tab1_then_review_roundtrip() -> None:
     factories = Factories(llm=None)
-    factories.e01_engine = FakeHTR("F00I-000123")
+    factories.e02_engine = FakeHTR("F00I-000123")
     webapp = _webapp(factories, store=_store())
     res = webapp.process_document(make_fictitious_invoice())
     defaults = res.review_defaults

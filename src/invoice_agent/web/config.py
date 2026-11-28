@@ -18,6 +18,12 @@ DEFAULT_POLICY_THRESHOLD = 0.75
 DEFAULT_HF_HUB_REPO = "prxhh/invoice-agent-trocr-catmus-es"
 DEFAULT_E01_REVISION = "0f2679ecf7ab2322d4561b4d5f0798ebeecac91f"
 DEFAULT_E00_MODEL_ID = "microsoft/trocr-base-handwritten"
+# TrOCR-E02: E01 ajustado ademas sobre lineas de facturas en espanol (fijado por SHA).
+DEFAULT_E02_HUB_REPO = "prxhh/invoice-agent-trocr-e02-invoices-es"
+DEFAULT_E02_REVISION = "b41fe56d01558c5d4c087d76dce76c5e902dd9d4"
+# Modelo HTR que relee las regiones dudosas en la Pestana 1.
+HTR_MODELS = ("e02", "e01")
+DEFAULT_HTR_MODEL = "e02"
 
 # Variables minimas para que `FoundryLLMClient` pueda construirse.
 FOUNDRY_REQUIRED_VARS = ("FOUNDRY_ENDPOINT", "FOUNDRY_API_KEY", "FOUNDRY_DEPLOYMENT")
@@ -92,6 +98,13 @@ def _parse_repo(name: str, raw: str) -> str:
     return raw
 
 
+def _parse_htr_model(raw: str) -> str:
+    value = (raw or DEFAULT_HTR_MODEL).lower()
+    if value not in HTR_MODELS:
+        raise ConfigError(f"DEFAULT_HTR_MODEL debe ser uno de {', '.join(HTR_MODELS)}")
+    return value
+
+
 @dataclass(frozen=True)
 class WebAppConfig:
     """Parametros de la app web. Inmutable; construir con `WebAppConfig.from_env()`."""
@@ -102,6 +115,9 @@ class WebAppConfig:
     e01_revision: str = DEFAULT_E01_REVISION
     e00_model_id: str = DEFAULT_E00_MODEL_ID
     e00_revision: str | None = None
+    e02_hub_repo: str = DEFAULT_E02_HUB_REPO
+    e02_revision: str = DEFAULT_E02_REVISION
+    default_htr_model: str = DEFAULT_HTR_MODEL
     storage_account_name: str | None = None
     annotations_container: str | None = None
     azure_client_id: str | None = None
@@ -118,6 +134,10 @@ class WebAppConfig:
         _parse_repo("E00_MODEL_ID", self.e00_model_id)
         _parse_sha("E01_REVISION", self.e01_revision, required=True)
         _parse_sha("E00_REVISION", self.e00_revision or "", required=False)
+        _parse_repo("E02_HUB_REPO", self.e02_hub_repo)
+        _parse_sha("E02_REVISION", self.e02_revision, required=True)
+        if self.default_htr_model not in HTR_MODELS:
+            raise ConfigError(f"DEFAULT_HTR_MODEL debe ser uno de {', '.join(HTR_MODELS)}")
         if self.storage_account_name and not _STORAGE_ACCOUNT_RE.fullmatch(
             self.storage_account_name
         ):
@@ -164,6 +184,16 @@ class WebAppConfig:
                 "E00_MODEL_ID", _get(source, "E00_MODEL_ID") or DEFAULT_E00_MODEL_ID
             ),
             e00_revision=_parse_sha("E00_REVISION", _get(source, "E00_REVISION"), required=False),
+            e02_hub_repo=_parse_repo(
+                "E02_HUB_REPO", _get(source, "E02_HUB_REPO") or DEFAULT_E02_HUB_REPO
+            ),
+            e02_revision=_parse_sha(
+                "E02_REVISION",
+                _get(source, "E02_REVISION") or DEFAULT_E02_REVISION,
+                required=True,
+            )
+            or DEFAULT_E02_REVISION,
+            default_htr_model=_parse_htr_model(_get(source, "DEFAULT_HTR_MODEL")),
             storage_account_name=_get(source, "AZURE_STORAGE_ACCOUNT_NAME") or None,
             annotations_container=_get(source, "AZURE_STORAGE_CONTAINER_ANNOTATIONS") or None,
             azure_client_id=_get(source, "AZURE_CLIENT_ID") or None,
@@ -181,6 +211,8 @@ class WebAppConfig:
             f"port={self.port!r}, policy_threshold={self.policy_threshold!r}, "
             f"hf_hub_repo={self.hf_hub_repo!r}, e01_revision={self.e01_revision!r}, "
             f"e00_model_id={self.e00_model_id!r}, e00_revision={self.e00_revision!r}, "
+            f"e02_hub_repo={self.e02_hub_repo!r}, e02_revision={self.e02_revision!r}, "
+            f"default_htr_model={self.default_htr_model!r}, "
             f"storage_enabled={self.storage_enabled!r}, "
             f"azure_client_id={'<set>' if self.azure_client_id else None!r}, "
             f"foundry_configured={self.foundry_configured!r}, llm_vision={self.llm_vision!r})"
@@ -192,10 +224,14 @@ class WebAppConfig:
 __all__ = [
     "DEFAULT_E00_MODEL_ID",
     "DEFAULT_E01_REVISION",
+    "DEFAULT_E02_HUB_REPO",
+    "DEFAULT_E02_REVISION",
     "DEFAULT_HF_HUB_REPO",
+    "DEFAULT_HTR_MODEL",
     "DEFAULT_POLICY_THRESHOLD",
     "DEFAULT_PORT",
     "FOUNDRY_REQUIRED_VARS",
+    "HTR_MODELS",
     "ConfigError",
     "WebAppConfig",
 ]
