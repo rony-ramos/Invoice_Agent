@@ -7,6 +7,7 @@ import math
 from typing import Any
 
 from invoice_agent.agent.engines import OCREngine, TextRegion, load_document_image
+from invoice_agent.agent.validate import DEFAULT_FISCAL_PROFILE, normalize_fiscal_profile
 from invoice_agent.agent.validate import validate_invoice as run_invoice_validation
 
 TOOL_SPECS: list[dict[str, Any]] = [
@@ -106,8 +107,10 @@ class AgentToolbox:
         htr_e01_engine: OCREngine,
         *,
         htr_base_engine: OCREngine | None = None,
+        fiscal_profile: str = DEFAULT_FISCAL_PROFILE,
     ) -> None:
         self._image = load_document_image(image)
+        self._fiscal_profile = normalize_fiscal_profile(fiscal_profile)
         self._ocr_engine = ocr_engine
         self._htr_e01_engine = htr_e01_engine
         self._htr_base_engine = htr_base_engine
@@ -177,8 +180,8 @@ class AgentToolbox:
         return {"model": model, "results": results}
 
     def validate_invoice(self, invoice: dict[str, Any]) -> dict[str, Any]:
-        """Valida la factura usando `validate.py` y devuelve el reporte estructurado."""
-        return run_invoice_validation(invoice).to_dict()
+        """Valida la factura usando `validate.py` (con el perfil fiscal) y devuelve el reporte."""
+        return run_invoice_validation(invoice, fiscal_profile=self._fiscal_profile).to_dict()
 
     def dispatch(self, name: str, arguments: dict[str, Any] | str | None = None) -> dict[str, Any]:
         """Despacha de forma segura una llamada de herramienta por nombre."""

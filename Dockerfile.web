@@ -1,0 +1,64 @@
+# syntax=docker/dockerfile:1
+#
+# Imagen de la aplicacion web (Gradio sobre FastAPI) para Azure Container Apps.
+# Solo codigo y esquemas: sin datos, sin modelos (se descargan de HF Hub al primer uso, con
+# revision fijada) y sin secretos (FOUNDRY_* / HF_TOKEN llegan como secretos de Container Apps).
+#
+# Contexto de build: BuildKit usa `Dockerfile.web.dockerignore` (lista blanca: src/ y
+# data/schemas/) en lugar del `.dockerignore` del job de ingestion.
+#   docker build -f Dockerfile.web -t <acr>.azurecr.io/invoice-agent-web:<git-sha> .
+#
+# Misma imagen base fijada por digest que `Dockerfile` (python 3.12.16, ver ese archivo).
+ARG BASE_IMAGE=python:3.12-slim-bookworm@sha256:b1233897230b2046795042a642dc2a1849774c60469bb57d1a90622b501443a0
+FROM ${BASE_IMAGE}
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONPATH=/app/src \
+    HOME=/tmp \
+    HF_HOME=/tmp/hf_cache \
+    GRADIO_TEMP_DIR=/tmp/gradio \
+    MPLCONFIGDIR=/tmp/matplotlib \
+    GRADIO_ANALYTICS_ENABLED=False \
+    HF_HUB_DISABLE_TELEMETRY=1 \
+    OMP_NUM_THREADS=2 \
+    WEB_PORT=7860
+
+# libgomp1: OpenMP de PyTorch/ONNX Runtime. libgl1 + libglib2.0-0: OpenCV (dependencia de
+# rapidocr-onnxruntime). fonts-dejavu-core: fuente de la factura ficticia y de las etiquetas.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgomp1 libgl1 libglib2.0-0 fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+
+# PyTorch CPU-only en un paso propio con --index-url: con --extra-index-url pip podria elegir el
+# wheel CUDA de PyPI (varios GB). Mantiene la imagen < 3 GB (ACR Basic de 10 GiB).
+RUN pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.3,<3"
+
+RUN pip install \
+    "transformers>=4.41" \
+    "huggingface_hub>=0.23" \
+    "rapidocr-onnxruntime>=1.3" \
+    "openai>=1.58" \
+    "jsonschema>=4.21" \
+    "pypdfium2>=4.30" \
+    "gradio>=5.0" \
+    "fastapi>=0.115" \
+    "uvicorn>=0.30" \
+    "Pillow>=10.3" \
+    "azure-storage-blob>=12.19" \
+    "azure-identity>=1.16"
+
+WORKDIR /app
+COPY src/ src/
+COPY data/schemas/ data/schemas/
+
+# Usuario sin privilegios; solo escribe en /tmp (caches de HF y Gradio).
+RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin web \
+    && mkdir -p /tmp/hf_cache /tmp/gradio /tmp/matplotlib \
+    && chown -R 10001:10001 /tmp/hf_cache /tmp/gradio /tmp/matplotlib
+USER 10001
+
+EXPOSE 7860
+ENTRYPOINT ["python", "-m", "invoice_agent.web"]

@@ -136,3 +136,11 @@ tmp/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Credenciales locales (nunca versionar)
+agent.env*
+*.env
+
+# Documentos reales privados (facturas con datos personales; nunca versionar)
+evaluation/private/
+assets/facturas/

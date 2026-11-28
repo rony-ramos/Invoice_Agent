@@ -1,0 +1,1121 @@
+{
+ "version": "ds03_v1",
+ "dataset": {
+  "id": "DS-03",
+  "repo": "drew-ipp/invoice-extraction-benchmark",
+  "revision": "446bab08662790cb39457792243bff5704373b95"
+ },
+ "selection": {
+  "filter": "kind == 'invoice' and pages == 1",
+  "dev": "notebook 03: random.Random(42); 8 handwritten, then half photo/scan, rest pdf; 20 docs",
+  "test": "remaining one-page invoices"
+ },
+ "notes": "dev was used to tune prompts and policy; report test separately. All handwritten one-page invoices are in dev, so test has none.",
+ "counts": {
+  "dev": 20,
+  "test": 137
+ },
+ "dev": [
+  {
+   "doc_id": "clean-gb-serif",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-gb-serif.pdf",
+   "sha256": "750f8ed7d3358e1a1d56ae3510cc1ab22fb1bbe45e2fd8b2ff690616e1f0edb0"
+  },
+  {
+   "doc_id": "clean-na-bulk-consumables",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-na-bulk-consumables.pdf",
+   "sha256": "1d8b9c0d7953993f5fbe7c83a4b19890c00220214254aa67ca086d1ee172e5ea"
+  },
+  {
+   "doc_id": "clean-us-fuel-surcharge",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-us-fuel-surcharge.pdf",
+   "sha256": "d5c4fa17d29f9fe9a6db5fccc7ebbe2b60c838d5dac9948858ff087cd44d80d0"
+  },
+  {
+   "doc_id": "clean-us-zero-shipping-explicit",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-us-zero-shipping-explicit.pdf",
+   "sha256": "d2892b69048c44948379ba182c85da4d600e7504782641ea040c17acb1baa3d4"
+  },
+  {
+   "doc_id": "clean-za-code-zebra",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-za-code-zebra.pdf",
+   "sha256": "1268631a5d4fa3e01edd61f4db12ac3d60871ca784a6d2d950c311c09066868e"
+  },
+  {
+   "doc_id": "freight-carrier-za-3",
+   "category": "freight",
+   "render": "pdf",
+   "file_name": "documents/freight-carrier-za-3.pdf",
+   "sha256": "842fed6e98c29639de27274124cee4c3a3804f7212a4b802f1c08d3722e24692"
+  },
+  {
+   "doc_id": "handwritten-invoice-book-average-3",
+   "category": "handwritten",
+   "render": "image",
+   "file_name": "documents/handwritten-invoice-book-average-3.jpg",
+   "sha256": "d512e92915d24955ee838bd8c84b7cdfab8bd00ac405237bc179df4c8d23d494"
+  },
+  {
+   "doc_id": "handwritten-invoice-book-average-4",
+   "category": "handwritten",
+   "render": "image",
+   "file_name": "documents/handwritten-invoice-book-average-4.jpg",
+   "sha256": "ddee666ae05f9425e54b957f9d4941be111fb2f97d6cf008075e7fcfcbb21275"
+  },
+  {
+   "doc_id": "handwritten-invoice-book-average-5",
+   "category": "handwritten",
+   "render": "image",
+   "file_name": "documents/handwritten-invoice-book-average-5.jpg",
+   "sha256": "cf9286cc913f4b357ed15cb09ecffd702470ce7f62a0ec5748ce758f82c54ecf"
+  },
+  {
+   "doc_id": "handwritten-invoice-book-neat-1",
+   "category": "handwritten",
+   "render": "image",
+   "file_name": "documents/handwritten-invoice-book-neat-1.jpg",
+   "sha256": "3eb1b910d85da062daa11f65aecf3abde4b7fc17b01ecb571a1664b8ba4ec2ca"
+  },
+  {
+   "doc_id": "handwritten-invoice-book-neat-2",
+   "category": "handwritten",
+   "render": "image",
+   "file_name": "documents/handwritten-invoice-book-neat-2.jpg",
+   "sha256": "d12f58595854785b19856090fd858679e6a6a5beb4659c45f81ef4d8c345b0a3"
+  },
+  {
+   "doc_id": "handwritten-invoice-book-poor-6",
+   "category": "handwritten",
+   "render": "image",
+   "file_name": "documents/handwritten-invoice-book-poor-6.jpg",
+   "sha256": "7f44ad5a03bf6fe2f14b157ea0f91404dfc3fcd1a496b10ae9605ade22a577a4"
+  },
+  {
+   "doc_id": "handwritten-invoice-book-poor-7",
+   "category": "handwritten",
+   "render": "image",
+   "file_name": "documents/handwritten-invoice-book-poor-7.jpg",
+   "sha256": "f404cf1652ba2644cedfff3ab9a4648379c45b360c431dd0261a7b80834e84c9"
+  },
+  {
+   "doc_id": "handwritten-invoice-book-poor-8",
+   "category": "handwritten",
+   "render": "image",
+   "file_name": "documents/handwritten-invoice-book-poor-8.jpg",
+   "sha256": "d174db2886ce7913ef63bab2a360abb08c58afd06fe01cc92a490dfe3fbf2176"
+  },
+  {
+   "doc_id": "photo-coffee-stain-severe",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-coffee-stain-severe.jpg",
+   "sha256": "31fbea5186a396de81b697dff3cb2db39668e8583b01b6666249c355471afd67"
+  },
+  {
+   "doc_id": "photo-perspective-moderate",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-perspective-moderate.jpg",
+   "sha256": "f0d2f1441d9198a86f5a7816be2a1cb161b74b46f2113799e2865c6dc8f08961"
+  },
+  {
+   "doc_id": "photo-rotate-small-moderate",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-rotate-small-moderate.jpg",
+   "sha256": "6ce90428d481fc49677e4cc07fd536eea581948ff448cb46752eb84eb0bc00bd"
+  },
+  {
+   "doc_id": "photo-shadow-moderate",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-shadow-moderate.jpg",
+   "sha256": "799b53922ebacc352f657ea8242e4680da3ee0e4e3bf5f33325457a2027a2e6d"
+  },
+  {
+   "doc_id": "scan-fax-severe",
+   "category": "scan",
+   "render": "image",
+   "file_name": "documents/scan-fax-severe.png",
+   "sha256": "3c0392d6c84b0efe124e7dc3bf9130b8508953861d854f60874305be51173e9d"
+  },
+  {
+   "doc_id": "scan-stamp-mild",
+   "category": "scan",
+   "render": "image",
+   "file_name": "documents/scan-stamp-mild.png",
+   "sha256": "fa4115ae9f5c34c50c87d4afcb1f99a7234ea43f06a63b1c20e9445d834f0621"
+  }
+ ],
+ "test": [
+  {
+   "doc_id": "clean-de-grid-eu-decimals",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-de-grid-eu-decimals.pdf",
+   "sha256": "8dcd79335c81e94f310c557db92bcaedd2b3989af392c12481c2883d984fe8a5"
+  },
+  {
+   "doc_id": "clean-fr-right-header",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-fr-right-header.pdf",
+   "sha256": "5f86a9f2fe00e33b3fcc4c7407c8f2cb2a3f5fa7f92f3b8302cf207bbba9f001"
+  },
+  {
+   "doc_id": "clean-gb-mono-plain",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-gb-mono-plain.pdf",
+   "sha256": "5e33434870de6f39715e5e492c51e70cf9e6f975e8aa4f5288405cc3ec62d8b3"
+  },
+  {
+   "doc_id": "clean-na-center-letterhead",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-na-center-letterhead.pdf",
+   "sha256": "7136fd254b034d7c57898e1861a5530361b46752da694e7248e8217cce2ccfdc"
+  },
+  {
+   "doc_id": "clean-nl-two-column",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-nl-two-column.pdf",
+   "sha256": "a20969ab911caea9b4ae2a149317115132f8fb3e74364dae5bbd438c1f3dccdc"
+  },
+  {
+   "doc_id": "clean-us-clean-simple",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-us-clean-simple.pdf",
+   "sha256": "6af9e34707a5b4f99d4a3df0eed3dee9c0d38a11ce5d365819cc4d56b3a95c9f"
+  },
+  {
+   "doc_id": "clean-us-credit-applied",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-us-credit-applied.pdf",
+   "sha256": "b53a39af6fbb4d1a138f92e492945f612bec802d0f6634d7e4226a1ed4abbb3a"
+  },
+  {
+   "doc_id": "clean-us-delivery-alias",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-us-delivery-alias.pdf",
+   "sha256": "95324c0f70c7fec49d04b43123c5345eb9fece671fdb3093fdd62e9a457271e1"
+  },
+  {
+   "doc_id": "clean-us-freight-alias",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-us-freight-alias.pdf",
+   "sha256": "fa31cfc926f25c64091ac839677640656e4963f8303ab1841c2eadcdc757aded"
+  },
+  {
+   "doc_id": "clean-us-handling-alias",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-us-handling-alias.pdf",
+   "sha256": "4b1c8b60b9d132a02188d83d1da3a91a576ef45d67593f518d80e93e0ef72843"
+  },
+  {
+   "doc_id": "clean-us-landscape",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-us-landscape.pdf",
+   "sha256": "dc0258b41966b0fd8a70b68bce60fb33811d331ad639b5272a18e611e9756169"
+  },
+  {
+   "doc_id": "clean-us-many-line-items",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-us-many-line-items.pdf",
+   "sha256": "7cdbde30960b039d6da7737642cfc29f7f9489057d5ce792da61d64cefbda0d3"
+  },
+  {
+   "doc_id": "clean-us-net30-terms",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-us-net30-terms.pdf",
+   "sha256": "d2822118a071707ab201d9f4669c0c6795ea6a25d83cb1ef283b86bfb1fa90a8"
+  },
+  {
+   "doc_id": "clean-us-overpaid-invoice",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-us-overpaid-invoice.pdf",
+   "sha256": "c28d6c7f235de98cdf25a6ba11e004e8beace567727ff5532c91015906974a05"
+  },
+  {
+   "doc_id": "clean-us-promo-code",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-us-promo-code.pdf",
+   "sha256": "d4e10fb791d0d202b3bf4966ca8d065478dc12d910fb34b70497579392bb9e87"
+  },
+  {
+   "doc_id": "clean-us-service-fee",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-us-service-fee.pdf",
+   "sha256": "f73b6e09edea0322ab26cb021014729309a1fae3feb24944edc6689d3304eadc"
+  },
+  {
+   "doc_id": "clean-us-sh-abbrev",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-us-sh-abbrev.pdf",
+   "sha256": "fecd17e7207efa4e64bae82cf43aac3aac52de9ca788a150f893ac9a8aee75fc"
+  },
+  {
+   "doc_id": "clean-us-shipping-and-discount",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-us-shipping-and-discount.pdf",
+   "sha256": "24807aeb1f5d395e27d94e3b613e1b0fe1060d475927c41953a32235296d7e9c"
+  },
+  {
+   "doc_id": "clean-us-single-service",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-us-single-service.pdf",
+   "sha256": "8a11c0d5762cd9ef839eedf4f2a80d3e2012ec35a462dc3665e7f67dd3ecac9d"
+  },
+  {
+   "doc_id": "clean-us-tax-only",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-us-tax-only.pdf",
+   "sha256": "99d329d10b55379fa8b0121a1324c6ee5b65810b11d9a487b34aa7fa1ea7f7e9"
+  },
+  {
+   "doc_id": "clean-us-trade-discount",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-us-trade-discount.pdf",
+   "sha256": "d59b1c6b791c1511e16f59625eb3f1ae744a2b80306520fac470182b329a5caa"
+  },
+  {
+   "doc_id": "clean-us-two-tax-lines",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-us-two-tax-lines.pdf",
+   "sha256": "aa535379441e0f69e51aeaec4013944d7bc586f4439c74a5500ef8a9e1d58fdd"
+  },
+  {
+   "doc_id": "clean-us-with-discount",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-us-with-discount.pdf",
+   "sha256": "feba261f215a920c9f61a11b457d59a6fbc702488684765a7bfbae289cd4a789"
+  },
+  {
+   "doc_id": "clean-us-with-shipping",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-us-with-shipping.pdf",
+   "sha256": "44a5eec150ca7271a49f6bfe24a5f97a5ecb50b1562cf36910379a33bfe3ebd0"
+  },
+  {
+   "doc_id": "clean-za-band-space-groups",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-za-band-space-groups.pdf",
+   "sha256": "61b18af366b98df5df6075e713142a535fc4b6b5583f39e771ae76be4618a7da"
+  },
+  {
+   "doc_id": "clean-zm-banner",
+   "category": "clean",
+   "render": "pdf",
+   "file_name": "documents/clean-zm-banner.pdf",
+   "sha256": "36741c587afed9747cd8ec9c7edc19c7d66e0ed8ad566f509d8a1bc004e6953f"
+  },
+  {
+   "doc_id": "currency-dual-eur-nad-2",
+   "category": "currency",
+   "render": "pdf",
+   "file_name": "documents/currency-dual-eur-nad-2.pdf",
+   "sha256": "3f4fb4a0cc9d6af94813429a3ecc4f7cc0329036ddb6383b1a48bd126e019527"
+  },
+  {
+   "doc_id": "currency-dual-usd-nad-4",
+   "category": "currency",
+   "render": "pdf",
+   "file_name": "documents/currency-dual-usd-nad-4.pdf",
+   "sha256": "017c5e7f1c92bea132b75ac02034de5dd43fb4416f810cc50ca39f10daff2822"
+  },
+  {
+   "doc_id": "currency-dual-usd-zar-1",
+   "category": "currency",
+   "render": "pdf",
+   "file_name": "documents/currency-dual-usd-zar-1.pdf",
+   "sha256": "41ef18da7ad74c2ce87bbe4f6a4d03d63b793ac61c1d2026202ca4bfda23f7e3"
+  },
+  {
+   "doc_id": "currency-dual-usd-zar-3",
+   "category": "currency",
+   "render": "pdf",
+   "file_name": "documents/currency-dual-usd-zar-3.pdf",
+   "sha256": "d5338c9c4e726f0cb2cee8528b0247ba8801ed964c0e08c2f4faf9bac7818109"
+  },
+  {
+   "doc_id": "currency-eur-1",
+   "category": "currency",
+   "render": "pdf",
+   "file_name": "documents/currency-eur-1.pdf",
+   "sha256": "188ad7ef640b1d78477c5ba8d705e5b33f8293c61992b79fc8953edf06428dd6"
+  },
+  {
+   "doc_id": "currency-eur-2",
+   "category": "currency",
+   "render": "pdf",
+   "file_name": "documents/currency-eur-2.pdf",
+   "sha256": "65a3fa5c1044659a55ca2dd1ca952d005d945c970d3a9fb7d548b83e4c8d0762"
+  },
+  {
+   "doc_id": "currency-gbp-1",
+   "category": "currency",
+   "render": "pdf",
+   "file_name": "documents/currency-gbp-1.pdf",
+   "sha256": "9fb5e128256f52dacbe723e73f32652345402607f6f921257d343f0cfb32b89f"
+  },
+  {
+   "doc_id": "currency-gbp-2",
+   "category": "currency",
+   "render": "pdf",
+   "file_name": "documents/currency-gbp-2.pdf",
+   "sha256": "97282d67789e5e47b14585516ebdc38ba7ff825cd0015f6a58df822ca998a7dd"
+  },
+  {
+   "doc_id": "currency-multi-line-nad",
+   "category": "currency",
+   "render": "pdf",
+   "file_name": "documents/currency-multi-line-nad.pdf",
+   "sha256": "070409c69c6d56321b3b0bde9c84d602d8a1ad24c23b8b9a475143a15b0fd707"
+  },
+  {
+   "doc_id": "currency-multi-line-zar",
+   "category": "currency",
+   "render": "pdf",
+   "file_name": "documents/currency-multi-line-zar.pdf",
+   "sha256": "963c2013dcfa5127f90c63c8a5d326a33fd490b5cb239f3b6ba7d1e8e17c88a1"
+  },
+  {
+   "doc_id": "currency-nad-1",
+   "category": "currency",
+   "render": "pdf",
+   "file_name": "documents/currency-nad-1.pdf",
+   "sha256": "5b3208fe6e0150a4b7dc861ebacb8e123c719ba81a47915bb66fd295cd019b90"
+  },
+  {
+   "doc_id": "currency-nad-2",
+   "category": "currency",
+   "render": "pdf",
+   "file_name": "documents/currency-nad-2.pdf",
+   "sha256": "41fb6a8d22bbcf8062f9c0d2d264cf738734330c616570b255494d0e7a53c547"
+  },
+  {
+   "doc_id": "currency-nad-bare-dollar",
+   "category": "currency",
+   "render": "pdf",
+   "file_name": "documents/currency-nad-bare-dollar.pdf",
+   "sha256": "f0d5c7acb307a593e9dfbdb64bfd5a7cf37bd18d9b0a515de1680e051e0841c1"
+  },
+  {
+   "doc_id": "currency-usd-1",
+   "category": "currency",
+   "render": "pdf",
+   "file_name": "documents/currency-usd-1.pdf",
+   "sha256": "562affb7534b797c49cf69db91192413edf9f87df5f21b667103f1c61ca7d135"
+  },
+  {
+   "doc_id": "currency-usd-2",
+   "category": "currency",
+   "render": "pdf",
+   "file_name": "documents/currency-usd-2.pdf",
+   "sha256": "faf7c1d3d811e324c802fdbede3476b236c137ca062796e3df50d1662b560d99"
+  },
+  {
+   "doc_id": "currency-zar-1",
+   "category": "currency",
+   "render": "pdf",
+   "file_name": "documents/currency-zar-1.pdf",
+   "sha256": "ed001f67fc2cf839f2ca1ac1bc5e02b0e917fbaa384a3cbb3c6038e7e9b7c15c"
+  },
+  {
+   "doc_id": "currency-zar-2",
+   "category": "currency",
+   "render": "pdf",
+   "file_name": "documents/currency-zar-2.pdf",
+   "sha256": "c43379e21b460e84dc2d3c605f2a21bb018b18d19e9f4adfc15a629031dcdcc5"
+  },
+  {
+   "doc_id": "currency-zmw-1",
+   "category": "currency",
+   "render": "pdf",
+   "file_name": "documents/currency-zmw-1.pdf",
+   "sha256": "39a83a4b289a5afb6885ee49531092224f4cf268e250da64745311fa4c501274"
+  },
+  {
+   "doc_id": "currency-zmw-2",
+   "category": "currency",
+   "render": "pdf",
+   "file_name": "documents/currency-zmw-2.pdf",
+   "sha256": "c3ef550012203d1c2f7b8700d31c9d5d818ae470fba31ee55ac3e836040a2cc8"
+  },
+  {
+   "doc_id": "freight-carrier-na-5",
+   "category": "freight",
+   "render": "pdf",
+   "file_name": "documents/freight-carrier-na-5.pdf",
+   "sha256": "580f9445b960e9201d705029b5a73add16f0502b30ca33a0be2350570632b058"
+  },
+  {
+   "doc_id": "freight-carrier-na-6",
+   "category": "freight",
+   "render": "pdf",
+   "file_name": "documents/freight-carrier-na-6.pdf",
+   "sha256": "fad2b8cd58be29b8d26fecb12a60b55168896f8058a35be4875e1e854d497a68"
+  },
+  {
+   "doc_id": "freight-carrier-us-1",
+   "category": "freight",
+   "render": "pdf",
+   "file_name": "documents/freight-carrier-us-1.pdf",
+   "sha256": "7a4b6854b85b07b07954bbbd1e2905d6f5e057c89af73754bd6b4e050553cc55"
+  },
+  {
+   "doc_id": "freight-carrier-us-2",
+   "category": "freight",
+   "render": "pdf",
+   "file_name": "documents/freight-carrier-us-2.pdf",
+   "sha256": "26689220e3ae200a102513e0b1c0c0ee5c10a68ddf4b471625cc46c61bcc17e3"
+  },
+  {
+   "doc_id": "freight-carrier-za-4",
+   "category": "freight",
+   "render": "pdf",
+   "file_name": "documents/freight-carrier-za-4.pdf",
+   "sha256": "69ec979facc895317b8b812f37e9b0912f1b24aeae004774c6311220d246173b"
+  },
+  {
+   "doc_id": "freight-clearing-na-1",
+   "category": "freight",
+   "render": "pdf",
+   "file_name": "documents/freight-clearing-na-1.pdf",
+   "sha256": "ff5576ebbdca5289552aec7fc57e66e76b68704a7a2a984380fd3409b61831ef"
+  },
+  {
+   "doc_id": "freight-clearing-na-2",
+   "category": "freight",
+   "render": "pdf",
+   "file_name": "documents/freight-clearing-na-2.pdf",
+   "sha256": "570c0f722b25b0d44760c93b097fc6169dd99b618a43d137380141ef99f93110"
+  },
+  {
+   "doc_id": "freight-clearing-na-3",
+   "category": "freight",
+   "render": "pdf",
+   "file_name": "documents/freight-clearing-na-3.pdf",
+   "sha256": "4fcca536457fd9a0bf7ab71791cc2e6c88bed1a7953d19011e4f3cc79d32a8ff"
+  },
+  {
+   "doc_id": "freight-clearing-za-4",
+   "category": "freight",
+   "render": "pdf",
+   "file_name": "documents/freight-clearing-za-4.pdf",
+   "sha256": "bf65e81b9dfbe5f5df04fc64ae489ed26eea5b64c52dbeea1bccd372ad197dda"
+  },
+  {
+   "doc_id": "freight-clearing-za-5",
+   "category": "freight",
+   "render": "pdf",
+   "file_name": "documents/freight-clearing-za-5.pdf",
+   "sha256": "cab26b7a07c1557ecca7976295a2ad45265daa9294fc86a22f1b4c21733ed6bd"
+  },
+  {
+   "doc_id": "freight-clearing-za-6",
+   "category": "freight",
+   "render": "pdf",
+   "file_name": "documents/freight-clearing-za-6.pdf",
+   "sha256": "1149d958f83db4de928881c14c480efa30999fccf06b409b799b293aa102c691"
+  },
+  {
+   "doc_id": "freight-trip-reference-1",
+   "category": "freight",
+   "render": "pdf",
+   "file_name": "documents/freight-trip-reference-1.pdf",
+   "sha256": "40d4ac9e63329e9aed1e93ddf98dd4091723ee1fe7a6a4dff9dd7d5d05c200cf"
+  },
+  {
+   "doc_id": "freight-trip-reference-2",
+   "category": "freight",
+   "render": "pdf",
+   "file_name": "documents/freight-trip-reference-2.pdf",
+   "sha256": "9884790123e77568b8af6452dfdd15fd1c431c023bc685b613476dd076e22038"
+  },
+  {
+   "doc_id": "freight-trip-reference-3",
+   "category": "freight",
+   "render": "pdf",
+   "file_name": "documents/freight-trip-reference-3.pdf",
+   "sha256": "5e76f6bfff2e8cbe5c13b03f6e6997ea37b851a7f79f7e47edb657cf03cb9158"
+  },
+  {
+   "doc_id": "freight-trip-reference-4",
+   "category": "freight",
+   "render": "pdf",
+   "file_name": "documents/freight-trip-reference-4.pdf",
+   "sha256": "49f3f193cd745c552830e8e3d865a30a04c1f2a72aee793f1c1816680a7d8f69"
+  },
+  {
+   "doc_id": "hard-lines-vs-subtotal",
+   "category": "hard",
+   "render": "pdf",
+   "file_name": "documents/hard-lines-vs-subtotal.pdf",
+   "sha256": "c48940d3ead2428336cedc02ed540d6f1bd696ee7f04565a6fbdf0af0518e317"
+  },
+  {
+   "doc_id": "hard-missing-invoice-number-1",
+   "category": "hard",
+   "render": "pdf",
+   "file_name": "documents/hard-missing-invoice-number-1.pdf",
+   "sha256": "2d19eb5e3dc9a359224788fa9592df7f4186fd2479b54e1766c242867459d9dd"
+  },
+  {
+   "doc_id": "hard-missing-invoice-number-2",
+   "category": "hard",
+   "render": "pdf",
+   "file_name": "documents/hard-missing-invoice-number-2.pdf",
+   "sha256": "089782933f907ce7aedd0d1624d49ccdd552eb404a77498e9a30f90695ee2e6e"
+  },
+  {
+   "doc_id": "hard-po-beside-invoice-number-1",
+   "category": "hard",
+   "render": "pdf",
+   "file_name": "documents/hard-po-beside-invoice-number-1.pdf",
+   "sha256": "3d802ae5c5b37629ce121974362c84d59ebe9da6c40ea0a0cc047e7f5e9f693b"
+  },
+  {
+   "doc_id": "hard-po-beside-invoice-number-2",
+   "category": "hard",
+   "render": "pdf",
+   "file_name": "documents/hard-po-beside-invoice-number-2.pdf",
+   "sha256": "056d9599e6cc1240f7414924fb09fd8dab69f43b126f3e3db7ea7c7f7e5cc5be"
+  },
+  {
+   "doc_id": "hard-po-beside-invoice-number-3",
+   "category": "hard",
+   "render": "pdf",
+   "file_name": "documents/hard-po-beside-invoice-number-3.pdf",
+   "sha256": "e035c53e149f8df513a5f446b266254ace02403661ebbd2496ca206283de97f4"
+  },
+  {
+   "doc_id": "hard-total-inflated",
+   "category": "hard",
+   "render": "pdf",
+   "file_name": "documents/hard-total-inflated.pdf",
+   "sha256": "02dada5910d8fc07782d58c3f11ba316e7c0d090912e50620bee2654b0ab9984"
+  },
+  {
+   "doc_id": "hard-total-small-residual",
+   "category": "hard",
+   "render": "pdf",
+   "file_name": "documents/hard-total-small-residual.pdf",
+   "sha256": "d8dd565d60ee183c107a4fc7fa3a73af902a896a65232d57e1d2a28e07a63b3f"
+  },
+  {
+   "doc_id": "hard-wrong-vat-amount",
+   "category": "hard",
+   "render": "pdf",
+   "file_name": "documents/hard-wrong-vat-amount.pdf",
+   "sha256": "2fe5f4bdc39cbc20cd0c4af5267dc286f9e8ca16d63ae9f5f50175847248c1e2"
+  },
+  {
+   "doc_id": "photo-annotations-mild",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-annotations-mild.jpg",
+   "sha256": "44fdd706dc0b1984a54fcb8acb4f99c0531b422b830a535add45f2ab8313fa74"
+  },
+  {
+   "doc_id": "photo-annotations-moderate",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-annotations-moderate.jpg",
+   "sha256": "e163215404c4869c6d5485ed852bf4c79f3f298460f9023936079e0f2658c437"
+  },
+  {
+   "doc_id": "photo-annotations-severe",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-annotations-severe.jpg",
+   "sha256": "2a7d9a20274b856b3b60f9c7ea6b1e84b546ecc4e521dab33697e6635fdce23e"
+  },
+  {
+   "doc_id": "photo-coffee-stain-mild",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-coffee-stain-mild.jpg",
+   "sha256": "4a9df952da458822ca7223479f040449a639668fb940cb79b897c30b93ad3dc5"
+  },
+  {
+   "doc_id": "photo-coffee-stain-moderate",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-coffee-stain-moderate.jpg",
+   "sha256": "d43fef5cfa070e3f8d4a0433c151081ea099cd9471316337af1d09194153034c"
+  },
+  {
+   "doc_id": "photo-combo-mild",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-combo-mild.jpg",
+   "sha256": "5a670236af94cd873d03765cbb0c9a76cb943e14336576b309feed5c1571777a"
+  },
+  {
+   "doc_id": "photo-combo-moderate",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-combo-moderate.jpg",
+   "sha256": "127080d83c39f81d42f2bc4e771cdbd07ebb5bff17e656d5f9e17d9060a2e13c"
+  },
+  {
+   "doc_id": "photo-combo-severe",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-combo-severe.jpg",
+   "sha256": "b948ff747ef8d008e7c775aaf657d4ce3bc8622f4417842010ae931b3f91e0f0"
+  },
+  {
+   "doc_id": "photo-crop-edges-mild",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-crop-edges-mild.jpg",
+   "sha256": "bc670f396383431a329b695e1308ca90e41f3f2693dec9c45a77626b096d29ce"
+  },
+  {
+   "doc_id": "photo-crop-edges-moderate",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-crop-edges-moderate.jpg",
+   "sha256": "70fb22c731d6b19945454cfa5369077c8f477851947ced7e0d18c9e058d164f1"
+  },
+  {
+   "doc_id": "photo-crop-edges-severe",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-crop-edges-severe.jpg",
+   "sha256": "9405c40098d07364f5b5ee572dea4a8198a3e942764e926b700b76697c001a25"
+  },
+  {
+   "doc_id": "photo-crumple-mild",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-crumple-mild.jpg",
+   "sha256": "bbbf7bc3f1a64c19a17fab624c4fa46e3e9d9ee43b74cc2a042d59321b3cd1f2"
+  },
+  {
+   "doc_id": "photo-crumple-moderate",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-crumple-moderate.jpg",
+   "sha256": "92a445662ff6ca834ac11cedce3fb25b88e012f5f4b3d69199278526c3c67b87"
+  },
+  {
+   "doc_id": "photo-crumple-severe",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-crumple-severe.jpg",
+   "sha256": "40bf655a70e229815579d2623cad6d187fbd6ecc2178cd95e9f923f30d7b514e"
+  },
+  {
+   "doc_id": "photo-defocus-blur-mild",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-defocus-blur-mild.jpg",
+   "sha256": "8e16bf84ad80b97e93a6a5fdf17d6dd8f0a8474670af1f3f3e2056d8abdc9915"
+  },
+  {
+   "doc_id": "photo-defocus-blur-moderate",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-defocus-blur-moderate.jpg",
+   "sha256": "0c660c11d35dda508f95e355a3fd35eef5cd27f7697772ddd64c5bd2146de42a"
+  },
+  {
+   "doc_id": "photo-defocus-blur-severe",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-defocus-blur-severe.jpg",
+   "sha256": "dde1085659f9516be0b02567c18ba05ea73557773e08f30f1778e428dc42154e"
+  },
+  {
+   "doc_id": "photo-jpeg-mild",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-jpeg-mild.jpg",
+   "sha256": "a68ef75ac2e0847f9f0f46512fab613b705fe7bbf5efa60029ef35153c2e1d03"
+  },
+  {
+   "doc_id": "photo-jpeg-moderate",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-jpeg-moderate.jpg",
+   "sha256": "20c3b8b1a91adbbd4b6f2690c019bffda6b1138dde852051260effcf34e05f91"
+  },
+  {
+   "doc_id": "photo-jpeg-severe",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-jpeg-severe.jpg",
+   "sha256": "09211892f73904cea81be633333db633b09d289004d88f27c4b952395c66e3b3"
+  },
+  {
+   "doc_id": "photo-low-light-mild",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-low-light-mild.jpg",
+   "sha256": "37f4d2b248a843166a41d241a10bf79b9e06384b75647c7652527520b50c7fc9"
+  },
+  {
+   "doc_id": "photo-low-light-moderate",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-low-light-moderate.jpg",
+   "sha256": "ee6977b6027396fe3d2494efff0f72cef95ccd36ddf14fbbe13f39f04f84d168"
+  },
+  {
+   "doc_id": "photo-low-light-severe",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-low-light-severe.jpg",
+   "sha256": "b336049b9a1a4773dad9885507989709ff16a72fe293d09edeb37a1031f9a5f6"
+  },
+  {
+   "doc_id": "photo-low-res-mild",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-low-res-mild.jpg",
+   "sha256": "a438677d3283faecc86769e5e90132f8324254ac6efaca555291719c4e8e162f"
+  },
+  {
+   "doc_id": "photo-low-res-moderate",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-low-res-moderate.jpg",
+   "sha256": "b85471ff6567f15d56e646a064c0fc80980d81a64e16c7fa008534f6c5447c13"
+  },
+  {
+   "doc_id": "photo-low-res-severe",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-low-res-severe.jpg",
+   "sha256": "d7c1803dbbcd24e121ef5b4c110f0d804f9a1026722be96e29abad9984952844"
+  },
+  {
+   "doc_id": "photo-motion-blur-mild",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-motion-blur-mild.jpg",
+   "sha256": "e548dca3f8c9017e716625e74f0284cb4d9f0e8197290bb859b2408bc22704a8"
+  },
+  {
+   "doc_id": "photo-motion-blur-moderate",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-motion-blur-moderate.jpg",
+   "sha256": "fc01819b4a2d9cdb14d577872a7096aa75e9398ad0ece87414c86796237c12c9"
+  },
+  {
+   "doc_id": "photo-motion-blur-severe",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-motion-blur-severe.jpg",
+   "sha256": "830b5f9bc3e7c8c02433320bd8230ac924c911c18fcfb84fb316dd06774fffcf"
+  },
+  {
+   "doc_id": "photo-orientation-mild",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-orientation-mild.jpg",
+   "sha256": "cae37b23e72db0d9b33df9f300ca15ac4b5b275ee0c4a26ccde6a3d20b23644a"
+  },
+  {
+   "doc_id": "photo-orientation-moderate",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-orientation-moderate.jpg",
+   "sha256": "1cf44c476fa669355421581b0f2abba3113c6a45cea93d4eff268225ffb44e5f"
+  },
+  {
+   "doc_id": "photo-orientation-severe",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-orientation-severe.jpg",
+   "sha256": "9a1bc67519d2dfa50c2bd27557a90bbd21ecaa1c47fc3cddeb3a83abb097ae23"
+  },
+  {
+   "doc_id": "photo-perspective-mild",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-perspective-mild.jpg",
+   "sha256": "6582b9577a421f3d0f18bb2456a619ffd80d46c92ae348bdbcae379aeb35a513"
+  },
+  {
+   "doc_id": "photo-perspective-severe",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-perspective-severe.jpg",
+   "sha256": "54a6ac9eab672d3ce8c9f045ba39a557940790d391cd5b3ef6545e34e251bbca"
+  },
+  {
+   "doc_id": "photo-rotate-small-mild",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-rotate-small-mild.jpg",
+   "sha256": "0973ca26030de56eb2b5845e730e6f88ed695af8281f22ac4abc2f6050588b92"
+  },
+  {
+   "doc_id": "photo-rotate-small-severe",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-rotate-small-severe.jpg",
+   "sha256": "fe69d086cb4c2eeafdbf906dbabe1f3fa2f8020cd958fb90214a472650c3dd72"
+  },
+  {
+   "doc_id": "photo-screen-photo-mild",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-screen-photo-mild.jpg",
+   "sha256": "dc506cb4f424bc9f7bf2e8d8420fc7f7b70550ac462127a2bc75848a073b4704"
+  },
+  {
+   "doc_id": "photo-screen-photo-moderate",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-screen-photo-moderate.jpg",
+   "sha256": "371938df8c2657954beda0cac3f766576830ec3cd4ac2bfa40ef1e9574322436"
+  },
+  {
+   "doc_id": "photo-screen-photo-severe",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-screen-photo-severe.jpg",
+   "sha256": "969a64047f4299a0d653198d3b5219e84546bd5aea14b9dcd42da548f8faf478"
+  },
+  {
+   "doc_id": "photo-shadow-mild",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-shadow-mild.jpg",
+   "sha256": "94f740f5f440c9a3d1c6235b48ccac32a8ae9a6c96e01c78e6ed0107f8bebbf4"
+  },
+  {
+   "doc_id": "photo-shadow-severe",
+   "category": "photo",
+   "render": "image",
+   "file_name": "documents/photo-shadow-severe.jpg",
+   "sha256": "8ab13ca4ab0cb92af6ef0e4272a44e25db921c96c6a54af1406a8341ce48c307"
+  },
+  {
+   "doc_id": "scan-fax-mild",
+   "category": "scan",
+   "render": "image",
+   "file_name": "documents/scan-fax-mild.png",
+   "sha256": "52bddd0fea025c24d46c14cd28b9ed742e4a87df260907991d703422808c30c2"
+  },
+  {
+   "doc_id": "scan-fax-moderate",
+   "category": "scan",
+   "render": "image",
+   "file_name": "documents/scan-fax-moderate.png",
+   "sha256": "ef00fb94c47e7dc16014732213da7e852bf804bdb6173724b41b0541b4d4b2bb"
+  },
+  {
+   "doc_id": "scan-grayscale-scan-mild",
+   "category": "scan",
+   "render": "image",
+   "file_name": "documents/scan-grayscale-scan-mild.png",
+   "sha256": "70009ed3e2b66efbda1289b34bf44ad8aee4d1c506493ae3dc761c52009085dc"
+  },
+  {
+   "doc_id": "scan-grayscale-scan-moderate",
+   "category": "scan",
+   "render": "image",
+   "file_name": "documents/scan-grayscale-scan-moderate.png",
+   "sha256": "208cb10d7194be6a3e930e2e22a388228cfecf92c7cf11df4369036696d4570d"
+  },
+  {
+   "doc_id": "scan-grayscale-scan-severe",
+   "category": "scan",
+   "render": "image",
+   "file_name": "documents/scan-grayscale-scan-severe.png",
+   "sha256": "42e87cbc269d2766314cf9cd18af62ab24001b3d682be04d45683ce74a2cdadd"
+  },
+  {
+   "doc_id": "scan-noise-mild",
+   "category": "scan",
+   "render": "image",
+   "file_name": "documents/scan-noise-mild.png",
+   "sha256": "a00fdc27717d91ed892d9d0bc9995e3bc777b3c6916747abbcc36967ffa33aa6"
+  },
+  {
+   "doc_id": "scan-noise-moderate",
+   "category": "scan",
+   "render": "image",
+   "file_name": "documents/scan-noise-moderate.png",
+   "sha256": "e152224e21fcf1c63ff0a17e26c3cf3eee6488a172e7ac4a150b25abd9f2edf9"
+  },
+  {
+   "doc_id": "scan-noise-severe",
+   "category": "scan",
+   "render": "image",
+   "file_name": "documents/scan-noise-severe.png",
+   "sha256": "6e2c54e92f525ba96d608fa73176c97bc2b7a45247630b8576e1362b25ad542f"
+  },
+  {
+   "doc_id": "scan-punch-holes-mild",
+   "category": "scan",
+   "render": "image",
+   "file_name": "documents/scan-punch-holes-mild.png",
+   "sha256": "24d80154de3e14858ccb9b11d3b63f281e464a7cd4713e49fbaae33f86c3f6aa"
+  },
+  {
+   "doc_id": "scan-punch-holes-moderate",
+   "category": "scan",
+   "render": "image",
+   "file_name": "documents/scan-punch-holes-moderate.png",
+   "sha256": "91818d0f0e5c75b4288b121b7efb3b643d37691e838a14d2a5ed806f1548632d"
+  },
+  {
+   "doc_id": "scan-punch-holes-severe",
+   "category": "scan",
+   "render": "image",
+   "file_name": "documents/scan-punch-holes-severe.png",
+   "sha256": "bee751a340de27e35c5dfdd3436420e4386a01d3702fb3edaa4c1d8d5ca15157"
+  },
+  {
+   "doc_id": "scan-stamp-moderate",
+   "category": "scan",
+   "render": "image",
+   "file_name": "documents/scan-stamp-moderate.png",
+   "sha256": "f3aac7528a44237357684d6fb57bc494642a47e700029f0876053bbea7a28afb"
+  },
+  {
+   "doc_id": "scan-stamp-severe",
+   "category": "scan",
+   "render": "image",
+   "file_name": "documents/scan-stamp-severe.png",
+   "sha256": "a4742a581513fd35596b1aa85d613459f3a71bae6f9b2ec006e02935149a1376"
+  },
+  {
+   "doc_id": "tax-exclusive-vat-column-gb",
+   "category": "tax",
+   "render": "pdf",
+   "file_name": "documents/tax-exclusive-vat-column-gb.pdf",
+   "sha256": "d0d02d0f7b76633ae1b12c0f5676ff1f78da3404ff098d23b0729f6dd3d1bb7d"
+  },
+  {
+   "doc_id": "tax-exclusive-vat-column-za",
+   "category": "tax",
+   "render": "pdf",
+   "file_name": "documents/tax-exclusive-vat-column-za.pdf",
+   "sha256": "952b6d5f3d4361e39c701b57073094d42e3feb98b72df3a4417cdbc7598dfaa5"
+  },
+  {
+   "doc_id": "tax-inclusive-subtotal-na",
+   "category": "tax",
+   "render": "pdf",
+   "file_name": "documents/tax-inclusive-subtotal-na.pdf",
+   "sha256": "cdab9d78123f5a5c78f52d1a621ea67e1b64219da7938b422e308e37c0f3e620"
+  },
+  {
+   "doc_id": "tax-inclusive-total-na",
+   "category": "tax",
+   "render": "pdf",
+   "file_name": "documents/tax-inclusive-total-na.pdf",
+   "sha256": "9040fcaca69b1a4a4eedc827b827b75e01ee4aba49c66530c8c39a9e6e8ce45e"
+  },
+  {
+   "doc_id": "tax-inclusive-total-za",
+   "category": "tax",
+   "render": "pdf",
+   "file_name": "documents/tax-inclusive-total-za.pdf",
+   "sha256": "beec9c383e196778162cda0c370e167d2d35e76254b46214cc8a17b4549ea143"
+  },
+  {
+   "doc_id": "tax-percentage-line-1",
+   "category": "tax",
+   "render": "pdf",
+   "file_name": "documents/tax-percentage-line-1.pdf",
+   "sha256": "dd46ad7a54a971e5c3a338383e95302d5f1f1b8b339f614d31821987a03f84fc"
+  },
+  {
+   "doc_id": "tax-percentage-line-2",
+   "category": "tax",
+   "render": "pdf",
+   "file_name": "documents/tax-percentage-line-2.pdf",
+   "sha256": "63b9319997239241d925fa2379a599ae1505e480b4944b73e344d0827a725472"
+  },
+  {
+   "doc_id": "tax-sage-subtotal-after-vat-1",
+   "category": "tax",
+   "render": "pdf",
+   "file_name": "documents/tax-sage-subtotal-after-vat-1.pdf",
+   "sha256": "ae2b9d4fcc703de52ed028791be02eb655bfd9041816b4455ca77376866089e6"
+  },
+  {
+   "doc_id": "tax-sage-subtotal-after-vat-2",
+   "category": "tax",
+   "render": "pdf",
+   "file_name": "documents/tax-sage-subtotal-after-vat-2.pdf",
+   "sha256": "45435828463af8be0f084a5cb7899c1da847d801d79deff190a23fba98335699"
+  },
+  {
+   "doc_id": "tax-sage-subtotal-after-vat-3",
+   "category": "tax",
+   "render": "pdf",
+   "file_name": "documents/tax-sage-subtotal-after-vat-3.pdf",
+   "sha256": "f66eca14f2b4b98cdcb3d51473bb20765038eaa2d21396b06db1c66b9b6f77ac"
+  },
+  {
+   "doc_id": "tax-withholding-na",
+   "category": "tax",
+   "render": "pdf",
+   "file_name": "documents/tax-withholding-na.pdf",
+   "sha256": "2ab62b47752f1302ae12b41e2d057a0e5563283b6b35533e9df2ecc9178eaceb"
+  },
+  {
+   "doc_id": "tax-withholding-zm",
+   "category": "tax",
+   "render": "pdf",
+   "file_name": "documents/tax-withholding-zm.pdf",
+   "sha256": "73af891cce3bf3f3b2d48329cceaf1b4726ac9a4ff78da54fe23ef7c0bdfb5b6"
+  },
+  {
+   "doc_id": "tax-zero-rated-na",
+   "category": "tax",
+   "render": "pdf",
+   "file_name": "documents/tax-zero-rated-na.pdf",
+   "sha256": "a6a699005e49dad94217a505c67691257f4a6091035aa35a5622bc0bc55a8d04"
+  },
+  {
+   "doc_id": "tax-zero-rated-za",
+   "category": "tax",
+   "render": "pdf",
+   "file_name": "documents/tax-zero-rated-za.pdf",
+   "sha256": "9b69a6db2c2d9f92c8d2b9d9d997a6324edc56e45e67761d73a6489047945715"
+  }
+ ]
+}

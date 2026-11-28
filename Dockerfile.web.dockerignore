@@ -1,0 +1,11 @@
+# Contexto de build de Dockerfile.web (BuildKit lo usa en lugar de .dockerignore).
+# Lista blanca: solo el codigo y los esquemas JSON.
+*
+!src/
+!data/schemas/
+
+# Nunca dentro de la imagen
+**/__pycache__
+**/*.pyc
+**/.env
+**/.env.*

@@ -216,3 +216,141 @@ def test_schema_path_package_default_env_override_and_cwd_fallback(
 
     # El argumento explicito siempre gana.
     assert resolve_schema_path(custom) == custom.resolve()
+
+
+# --- Aritmetica exacta (Decimal) ------------------------------------------------------------
+
+
+def _minimal(**fields: object) -> dict:
+    return {"document_id": "doc-dec", "invoice_number": "F1", "issue_date": "2026-05-01", **fields}
+
+
+def test_decimal_arithmetic_has_no_float_error_even_with_zero_tolerance() -> None:
+    assert 0.1 + 0.2 != 0.3  # coma flotante binaria
+    result = validate_invoice(_minimal(subtotal=0.1, tax_total=0.2, total=0.3), tolerance=0)
+    assert result.valid is True
+    assert result.arithmetic_errors == []
+
+
+def test_decimal_line_items_sum_and_products_are_exact() -> None:
+    invoice = _minimal(
+        line_items=[
+            {"description": "a", "quantity": 3, "unit_price": 0.1, "amount": 0.3},
+            {"description": "b", "quantity": 1, "unit_price": 0.2, "amount": 0.2},
+        ],
+        subtotal=0.5,
+        tax_total=0.09,
+        total=0.59,
+    )
+    result = validate_invoice(invoice, tolerance=0)
+    assert result.valid is True
+    assert result.warnings == []
+
+
+def test_decimal_still_detects_real_differences() -> None:
+    result = validate_invoice(_minimal(subtotal=0.1, tax_total=0.2, total=0.31), tolerance=0)
+    assert result.valid is False
+    assert "0.3000" in result.arithmetic_errors[0]
+    assert validate_invoice(_minimal(subtotal=100.0, tax_total=18.0, total=118.02)).valid
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_amounts_never_enter_the_arithmetic(bad: float) -> None:
+    from invoice_agent.agent.validate import _to_decimal
+
+    assert _to_decimal(bad) is None
+    assert _to_decimal(True) is None
+    result = validate_invoice(_minimal(subtotal=bad, tax_total=1.0, total=2.0))
+    assert result.arithmetic_errors == []
+
+
+def test_default_tolerance_is_unchanged() -> None:
+    assert validate_module.DEFAULT_TOLERANCE == 0.02
+
+
+# --- Perfiles fiscales ----------------------------------------------------------------------
+
+
+def _pe(tax_id: str | None = "20000000001", currency: str | None = "PEN") -> dict:
+    invoice = _minimal(total=10.0)
+    if tax_id is not None:
+        invoice["vendor"] = {"name": "Proveedor ficticio", "tax_id": tax_id}
+    if currency is not None:
+        invoice["currency"] = currency
+    return invoice
+
+
+def test_gen_profile_is_the_default_and_applies_no_country_rules() -> None:
+    invoice = _pe(tax_id="ABC", currency="EUR")
+    default = validate_invoice(invoice)
+    explicit = validate_invoice(invoice, fiscal_profile="GEN")
+    assert default.to_dict() == explicit.to_dict()
+    assert default.valid is True and default.fiscal_errors == []
+    assert default.to_dict()["fiscal_profile"] == "GEN"
+
+
+@pytest.mark.parametrize("ruc", ["20000000001", "10000000006", "20131312955"])
+def test_pe_profile_accepts_valid_ruc(ruc: str) -> None:
+    from invoice_agent.agent.validate import ruc_check_digit_ok
+
+    assert ruc_check_digit_ok(ruc)
+    result = validate_invoice(_pe(tax_id=ruc), fiscal_profile="PE")
+    assert result.valid is True
+    assert result.needs_review is False
+    assert result.fiscal_errors == []
+
+
+@pytest.mark.parametrize("ruc", ["30000000001", "2000000000", "200000000011", "2000000000A"])
+def test_pe_profile_rejects_malformed_ruc(ruc: str) -> None:
+    result = validate_invoice(_pe(tax_id=ruc), fiscal_profile="pe")
+    assert result.valid is False
+    assert result.needs_review is True
+    assert any("RUC invalido" in err for err in result.fiscal_errors)
+
+
+def test_pe_profile_warns_on_ruc_check_digit_mismatch() -> None:
+    result = validate_invoice(_pe(tax_id="20000000002"), fiscal_profile="PE")
+    assert result.valid is True
+    assert result.needs_review is True
+    assert any("digito verificador" in w for w in result.warnings)
+
+
+@pytest.mark.parametrize(("currency", "valid"), [("PEN", True), ("USD", True), ("EUR", False)])
+def test_pe_profile_currency(currency: str, valid: bool) -> None:
+    result = validate_invoice(_pe(currency=currency), fiscal_profile="PE")
+    assert result.valid is valid
+    assert bool(result.fiscal_errors) is not valid
+
+
+def test_pe_profile_skips_absent_fields() -> None:
+    result = validate_invoice(_pe(tax_id=None, currency=None), fiscal_profile="PE")
+    assert result.valid is True and result.fiscal_errors == []
+
+
+@pytest.mark.parametrize(
+    ("tax_id", "currency", "valid"),
+    [
+        ("20-12345678-6", "ARS", True),
+        ("20123456786", "USD", True),
+        ("20-1234567-86", "ARS", False),
+        ("2012345678", "ARS", False),
+        ("20-12345678-6", "PEN", False),
+    ],
+)
+def test_ar_profile_validates_cuit_and_currency(tax_id: str, currency: str, valid: bool) -> None:
+    result = validate_invoice(_pe(tax_id=tax_id, currency=currency), fiscal_profile="AR")
+    assert result.valid is valid
+    assert result.to_dict()["fiscal_profile"] == "AR"
+
+
+def test_unknown_fiscal_profile_is_rejected() -> None:
+    with pytest.raises(ValueError, match="fiscal_profile"):
+        validate_invoice(_pe(), fiscal_profile="MX")
+
+
+def test_apply_validation_propagates_fiscal_profile() -> None:
+    updated, result = apply_validation(_pe(tax_id="123"), fiscal_profile="PE")
+    assert result.valid is False
+    assert updated["extraction"]["needs_review"] is True
+    untouched, gen = apply_validation(_pe(tax_id="123"))
+    assert gen.valid is True

@@ -37,6 +37,60 @@ se ejecutan en Colab (GPU T4) con los notebooks [`01`–`04`](../notebooks/READM
   manuscrito en español del **siglo XIX (1850–1881, Araucanía, Chile)**. Con un solo grupo no se puede
   separar por documento, así que líneas de la misma página y la misma mano están en `train` y en `test`.
 
+## Evaluador reproducible de DS-03
+
+[`invoice_agent.evaluation.ds03`](../src/invoice_agent/evaluation/ds03.py) sustituye la celda del notebook
+03 por un comando versionado. No usa GPU ni Colab y puede correr en local o como Job en Azure.
+
+```bash
+# Plan y verificación de datos (solo descarga metadata.jsonl)
+python -m invoice_agent.evaluation.ds03 --split dev --dry-run
+# Iterar en dev: 3 repeticiones para medir la variación del LLM
+python -m invoice_agent.evaluation.ds03 --split dev --runs 3 \
+    --variants regex,hybrid,vlm_agent,vlm_agent_xcheck
+# Reportar una sola vez, al final, en test
+python -m invoice_agent.evaluation.ds03 --split test --variants hybrid,vlm_agent_xcheck
+```
+
+- **Partición fija.** El archivo es [`splits/ds03_v1.json`](splits/ds03_v1.json), con huella canónica
+  `83f24c4502a5…` (`SPLIT_SHA256`). Contiene solo `doc_id`, categoría y SHA-256, sin datos.
+  - `dev`: los mismos 20 documentos del notebook 03 (semilla 42), reconstruidos con el mismo código.
+  - `test`: las otras 137 facturas de una página.
+  - **Los 8 manuscritos están en `dev`**, así que `test` no mide escritura a mano.
+  - `dev` ya se usó para diseñar M3 y la ruta VLM. Las cifras de `test` son las únicas sin ese sesgo.
+- **Fuentes.**
+  - `--source hub`: revisión `446bab08` del Hub.
+  - `--source local:DIR`: un espejo local.
+  - `--source blob`: la copia en `raw/DS-03/<rev>/original/`, con identidad administrada. Solo funciona
+    dentro de Azure por el firewall de la cuenta.
+  - Cada documento se verifica por SHA-256. Si falta el archivo de partición, por ejemplo en la imagen
+    Docker, se reconstruye y se exige la misma huella.
+- **Variantes.** Todas comparten la misma caché OCR/TrOCR, así que las diferencias vienen solo del
+  extractor.
+  - `regex`: sin LLM.
+  - `hybrid`: agente LLM solo texto (M3).
+  - `hybrid_xcheck`: `hybrid` con verificación cruzada.
+  - `vlm_agent`: agente con la imagen de la página.
+  - `vlm_agent_xcheck`: `vlm_agent` con verificación cruzada.
+  - `vlm_agent_xcheck_crop`: `vlm_agent_xcheck` con 1 reintento visual por recorte de los campos
+    sin respaldo. Las demás variantes fijan `max_crop_retries=0` para reproducir sus cifras.
+  - `vlm_direct`: una llamada VLM sin OCR.
+  - El LLM y los motores se configuran con las mismas variables de entorno que la app web (`FOUNDRY_*`,
+    `HF_HUB_REPO`, `E01_REVISION`).
+- **Reglas de puntuación.** Las [oficiales del benchmark](../src/invoice_agent/evaluation/ds03_scoring.py),
+  reimplementadas sin ejecutar su código:
+  - dinero exacto al centavo;
+  - un número de factura no impreso solo cuenta como correcto si se deja vacío;
+  - solo se puntúan los campos de `expected.scored`.
+
+  Las reglas M3 (banda de 0,01) se informan aparte para comparar con la tabla de la sección 3.
+- **Salidas** en `evaluation/outputs/ds03/<split>-<fecha>/` (no versionado):
+  - `records.jsonl`: una fila por documento, variante y repetición;
+  - `summary.json` y `summary.md`: exactitud por campo con IC 95 % por documento, auto-aceptación,
+    precisión de lo auto-aceptado, errores silenciosos, latencia, llamadas y tokens, estabilidad entre
+    repeticiones y comparación pareada contra la primera variante (bootstrap y McNemar exacto).
+  - No se guardan imágenes, texto OCR completo ni secretos.
+
 ## Resultados
 
 ### 1. HTR: E00 frente a E01 (CATMuS-es, `test`, n = 316)
