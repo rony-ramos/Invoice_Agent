@@ -51,6 +51,7 @@ from invoice_agent.web.config import (
     DEFAULT_HF_HUB_REPO,
     ConfigError,
 )
+from invoice_agent.web.samples import SampleError, SampleRepository
 
 SHA_A = "a" * 40
 FIXED_NOW = datetime(2026, 11, 27, 15, 30, tzinfo=UTC)
@@ -247,6 +248,9 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         "E02_REVISION",
         "DEFAULT_HTR_MODEL",
         "LLM_VISION",
+        "HF_TOKEN",
+        "DIFFUSION_DATASET_REPO",
+        "DIFFUSION_DATASET_REVISION",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("GRADIO_ANALYTICS_ENABLED", "False")
@@ -1234,3 +1238,181 @@ def test_main_starts_uvicorn_on_all_interfaces(monkeypatch: pytest.MonkeyPatch) 
     assert calls["port"] == 8123
     assert calls["proxy_headers"] is True
     assert calls["app"] is not None
+
+
+# --- Plantillas del dataset + UI ------------------------------------------------------------
+
+
+GROUND_TRUTH = {
+    "invoice_id": "S09_INV_00010",
+    "label": "Perú · Limpia (S09_INV_00010)",
+    "country": "PE",
+    "country_name": "Perú",
+    "currency": "PEN",
+    "template": "layout-0",
+    "degradation": "clean",
+    "writer": 105,
+    "fiscal_profile": "PE",
+    "invoice_number": "F001-000123",
+    "issue_date": "2026-11-20",
+    "total": 87.2,
+}
+
+
+class StubSamples:
+    """Repositorio de plantillas en memoria (sin `hf_hub_download`)."""
+
+    dataset_label = "prxhh/invoice-agent-diffusion-v1@41372f5737d9"
+
+    def __init__(self, error: Exception | None = None) -> None:
+        self.error = error
+        self.calls: list[str] = []
+
+    def load_invoice(self, invoice_id: Any) -> tuple[Any, dict[str, Any]]:
+        self.calls.append(f"invoice:{invoice_id}")
+        if self.error is not None:
+            raise self.error
+        return Image.new("RGB", (3000, 1500), "white"), dict(GROUND_TRUTH)
+
+    def load_line(self, key: Any) -> tuple[Any, str]:
+        self.calls.append(f"line:{key}")
+        if self.error is not None:
+            raise self.error
+        return Image.new("RGB", (240, 60), "white"), "F001-99869"
+
+
+def _sample_webapp(factories: Factories, samples: Any, **env: Any) -> WebApp:
+    config = _config(**env)
+    return WebApp(config, registry=factories.registry(config), samples=samples)
+
+
+def test_webapp_builds_sample_repository_from_config_without_network(no_network: None) -> None:
+    webapp = _webapp(Factories())
+    assert isinstance(webapp.samples, SampleRepository)
+    assert webapp.samples.repo_id == "prxhh/invoice-agent-diffusion-v1"
+    assert webapp.samples.revision == "41372f5737d9edda4ee48d201c9576d559499adb"
+    assert "prxhh/invoice-agent-diffusion-v1@41372f5737d9" in webapp.config_details_markdown()
+
+
+def test_load_sample_invoice_sets_profile_ground_truth_and_downscales() -> None:
+    factories = Factories()
+    webapp = _sample_webapp(factories, StubSamples())
+
+    sel = webapp.load_sample_invoice("S09_INV_00010")
+
+    assert sel.fiscal_profile == "PE"
+    assert sel.expected["invoice_number"] == "F001-000123"
+    assert max(sel.image.size) == MAX_DOCUMENT_SIDE
+    assert "Valores esperados" in sel.expected_html
+    assert "F001-000123" in sel.expected_html
+    assert "Perú · Limpia · layout-0 · escritor 105" in sel.expected_html
+    assert not any(webapp.registry.status().values()), "cargar una plantilla no crea motores"
+
+
+def test_sample_errors_become_user_facing_and_offline_invoice_still_works() -> None:
+    factories = Factories(llm=FakeLLM())
+    samples = StubSamples(error=SampleError("sin red: usa «Factura ficticia (offline)»"))
+    webapp = _sample_webapp(factories, samples)
+
+    with pytest.raises(UserFacingError, match="Factura ficticia"):
+        webapp.load_sample_invoice("S09_INV_00010")
+    with pytest.raises(UserFacingError, match="Factura ficticia"):
+        webapp.load_sample_line("pe-number")
+    # El flujo offline sigue disponible.
+    res = webapp.process_document(make_fictitious_invoice())
+    assert res.invoice["document_id"].startswith("web-")
+    assert "Estado" in res.kpi_html
+
+
+def test_tab1_with_ground_truth_renders_kpis_and_field_matches() -> None:
+    llm = FakeLLM()
+    factories = Factories(llm=llm)
+    factories.e02_engine = FakeHTR("F001-000123")
+    webapp = _sample_webapp(factories, StubSamples())
+
+    res = webapp.process_document(make_fictitious_invoice(), None, "e02", "GEN", GROUND_TRUTH)
+    assert res.ground_truth_match == {"invoice_number": True, "issue_date": True, "total": True}
+    assert res.kpi_html.count("✅ coincide con el dataset") == 3
+    assert "✅ Auto-aceptada" in res.kpi_html
+    assert "87.20 PEN" in res.kpi_html
+
+    wrong = dict(GROUND_TRUTH, total=90.0)
+    res = webapp.process_document(make_fictitious_invoice(), None, "e02", "GEN", wrong)
+    assert res.ground_truth_match["total"] is False
+    assert "⚠️ esperado: 90.00 PEN" in res.kpi_html
+
+
+def test_tab1_without_ground_truth_and_needing_review_shows_amber_state() -> None:
+    webapp = _webapp(Factories())  # sin LLM: respaldo determinista => revision humana
+    res = webapp.process_document(make_fictitious_invoice())
+    assert res.ground_truth_match == {}
+    assert "⚠️ Revisión humana" in res.kpi_html
+    assert "coincide" not in res.kpi_html
+
+
+def test_tab1_kpis_escape_malicious_invoice_number() -> None:
+    llm = FakeLLM(invoice_number="<script>alert(1)</script>")
+    factories = Factories(llm=llm)
+    factories.e02_engine = FakeHTR("<script>alert(1)</script>")
+    webapp = _webapp(factories)
+    res = webapp.process_document(make_fictitious_invoice(), None, "e02", "GEN", GROUND_TRUTH)
+    assert "<script>" not in res.kpi_html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in res.kpi_html
+
+
+def test_tab2_line_sample_then_compare_keeps_at_most_two_trocr_models() -> None:
+    factories = Factories()
+    webapp = _sample_webapp(factories, StubSamples())
+
+    image, reference = webapp.load_sample_line("pe-number")
+    rows = webapp.compare_htr(image, reference)
+
+    assert [row[0].split(" ")[0] for row in rows] == ["E00", "E01", "E02"]
+    assert all(row[4] is not None for row in rows)  # CER con la referencia prellenada
+    status = webapp.registry.status()
+    assert sum(status[name] for name in ("e00", "e01", "e02")) <= 2
+    assert status["ocr"] is False and status["llm"] is False
+    # Tras la Pestana 1 (E01) siguen como maximo 2 residentes.
+    webapp.registry.htr("e01")
+    webapp.registry.htr("e00")
+    status = webapp.registry.status()
+    assert sum(status[name] for name in ("e00", "e01", "e02")) <= 2
+
+
+def test_build_demo_serves_healthz_and_ui_without_engines_or_downloads(
+    no_network: None,
+) -> None:
+    from fastapi.testclient import TestClient
+
+    def explode(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("construir la UI no debe crear motores ni descargar plantillas")
+
+    config = WebAppConfig.from_env({})
+    registry = EngineRegistry(
+        config, ocr_factory=explode, trocr_factory=explode, llm_factory=explode
+    )
+    samples = SampleRepository(
+        config.diffusion_dataset_repo, config.diffusion_dataset_revision, downloader=explode
+    )
+    webapp = WebApp(config, registry=registry, samples=samples)
+    client = TestClient(create_asgi_app(webapp=webapp))
+
+    assert client.get("/healthz").json() == {"status": "ok"}
+    assert client.get("/").status_code == 200
+    ui_config = client.get("/config")
+    assert ui_config.status_code == 200
+    text = ui_config.text
+    for label in (
+        "Cargar plantilla",
+        "Factura ficticia (offline)",
+        "Analizar factura",
+        "Cargar ejemplo",
+        "JSON completo (invoice.json)",
+        "Detalle de validación (esquema, aritmética y perfil fiscal)",
+        "Traza del agente (herramientas, crosscheck y reintento por recorte)",
+        "Revisión humana (Active Learning)",
+        "S09_INV_00010",
+    ):
+        assert label in text, label
+    assert ".ia-kpis" in text  # CSS propio aplicado
+    assert not any(registry.status().values())
