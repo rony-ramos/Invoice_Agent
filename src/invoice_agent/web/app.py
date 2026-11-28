@@ -34,6 +34,7 @@ from typing import Any
 
 from invoice_agent.agent.agent import InvoiceAgent
 from invoice_agent.agent.engines import Recognition, load_document_image
+from invoice_agent.agent.image_quality import DEFAULT_BLUR_THRESHOLD, assess_image_quality
 from invoice_agent.agent.policy import RoutingPolicy
 from invoice_agent.agent.validate import (
     DEFAULT_FISCAL_PROFILE,
@@ -77,6 +78,13 @@ PII_WARNING_MD = (
     "de Azure AI Foundry **tanto el texto reconocido como la imagen de la página** (y, si hay "
     "que confirmar un campo clave, un recorte ampliado de esa imagen); con `LLM_VISION=false` "
     "solo se envía el texto."
+)
+
+
+BLUR_WARNING_MD = (
+    "⚠️ **La imagen parece borrosa o desenfocada** (nitidez {sharpness:.1f} < umbral "
+    "{threshold:.0f}). Se procesa igualmente, pero revisa con cuidado los campos o vuelve a "
+    "tomar la foto con buena luz, enfocada y sin movimiento."
 )
 
 
@@ -446,6 +454,8 @@ class DocumentResult:
     latency_s: float
     review_defaults: dict[str, str] = field(default_factory=dict)
     cross_check: dict[str, Any] | None = None
+    image_quality: dict[str, Any] | None = None
+    warnings: list[str] = field(default_factory=list)
 
 
 def _resolve_upload(file_value: Any) -> str | None:
@@ -564,6 +574,11 @@ class WebApp:
         htr_name = self.resolve_htr_model(htr_model)
         profile = self.resolve_fiscal_profile(fiscal_profile)
         document = self.load_input(image, file_value)
+        # Aviso preventivo (no bloqueante) si la foto parece borrosa.
+        quality = assess_image_quality(document, threshold=DEFAULT_BLUR_THRESHOLD)
+        warnings: list[str] = []
+        if quality["blurry"]:
+            warnings.append(BLUR_WARNING_MD.format(**quality))
         ocr_engine = self.registry.ocr()
         # El modelo elegido ocupa el puesto `e01` (HTR ajustado) del agente.
         htr = RecordingEngine(self.registry.htr(htr_name))
@@ -582,6 +597,7 @@ class WebApp:
         start = time.perf_counter()
         invoice, trace = agent.run(document, document_id=f"web-{uuid.uuid4().hex[:12]}")
         latency_s = time.perf_counter() - start
+        trace.insert(0, {"step": 0, "action": "image_quality", **quality, "warnings": warnings})
 
         validation = validate_invoice(invoice, fiscal_profile=profile).to_dict()
         regions = regions_from_trace(
@@ -619,7 +635,10 @@ class WebApp:
         rereads = sum(r["motor"] != "ocr" for r in regions)
         needs_review = (invoice.get("extraction") or {}).get("needs_review")
         summary = (
-            f"**Ruta:** {route}" + (f" (motivo: `{fallback}`)" if fallback else "") + "  \n"
+            "".join(f"{w}  \n" for w in warnings)
+            + f"**Ruta:** {route}"
+            + (f" (motivo: `{fallback}`)" if fallback else "")
+            + "  \n"
             f"**Modelo HTR:** TrOCR-{htr_name.upper()} · "
             f"**Regiones:** {len(regions)} · **Relecturas HTR:** {rereads} · "
             f"**Latencia:** {latency_s:.1f} s  \n"
@@ -642,6 +661,8 @@ class WebApp:
             fallback_reason=fallback,
             latency_s=latency_s,
             cross_check=cross_check,
+            image_quality=quality,
+            warnings=warnings,
             review_defaults={
                 "invoice_number": str(invoice.get("invoice_number") or ""),
                 "issue_date": str(invoice.get("issue_date") or ""),

@@ -657,6 +657,36 @@ def test_tab1_rejects_unknown_fiscal_profile_before_loading_engines() -> None:
     assert not any(webapp.registry.status().values())
 
 
+def test_tab1_warns_about_blurry_photo_without_blocking() -> None:
+    from PIL import ImageFilter
+
+    factories = Factories(llm=FakeLLM())
+    factories.e02_engine = FakeHTR("F001-000123")
+    webapp = _webapp(factories)
+    blurry = make_fictitious_invoice().filter(ImageFilter.GaussianBlur(4))
+
+    res = webapp.process_document(blurry)
+
+    assert res.image_quality is not None and res.image_quality["blurry"] is True
+    assert len(res.warnings) == 1 and "borrosa" in res.warnings[0]
+    assert res.summary_md.startswith("⚠️ **La imagen parece borrosa")
+    step = res.trace[0]
+    assert step["action"] == "image_quality" and step["blurry"] is True
+    assert step["warnings"] == res.warnings
+    # No bloquea: el agente procesa la factura igual.
+    assert res.invoice["invoice_number"] == "F001-000123"
+    assert res.route.startswith("LLM Foundry")
+
+
+def test_tab1_sharp_fictitious_invoice_has_no_blur_warning() -> None:
+    res = _webapp(Factories()).process_document(make_fictitious_invoice())
+    assert res.image_quality["blurry"] is False
+    assert res.image_quality["sharpness"] > res.image_quality["threshold"]
+    assert res.warnings == []
+    assert "borrosa" not in res.summary_md
+    assert json.dumps(res.trace[0])
+
+
 def test_tab1_degraded_flow_without_llm_uses_deterministic_fallback() -> None:
     factories = Factories(llm=None)
     factories.e02_engine = FakeHTR("F001-000123")
