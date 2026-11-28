@@ -104,12 +104,17 @@ class FakeHTR:
 class FakeLLM:
     """Pide relectura E01 de la region dudosa y luego valida una factura completa."""
 
-    def __init__(self) -> None:
+    def __init__(self, invoice_number: str = "F001-000123") -> None:
         self.turns = 0
+        self.invoice_number = invoice_number
+        self.last_user_content: Any = None
 
     def chat(self, messages: Sequence[Mapping[str, Any]], tools: Any = None) -> LLMResponse:
         self.turns += 1
-        doc_id = json.loads(messages[1]["content"])["document_id"]
+        self.last_user_content = messages[1]["content"]
+        content = self.last_user_content
+        text = content if isinstance(content, str) else content[0]["text"]
+        doc_id = json.loads(text)["document_id"]
         if self.turns == 1:
             return LLMResponse(
                 tool_calls=(ToolCall("c1", "read_handwritten", {"region_ids": ["r002"]}),)
@@ -118,7 +123,7 @@ class FakeLLM:
             "document_id": doc_id,
             "document_type": "invoice",
             "language": "es",
-            "invoice_number": "F001-000123",
+            "invoice_number": self.invoice_number,
             "issue_date": "2026-11-20",
             "currency": "PEN",
             "subtotal": 73.9,
@@ -231,6 +236,7 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         "E00_REVISION",
         "HF_HUB_REPO",
         "E00_MODEL_ID",
+        "LLM_VISION",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("GRADIO_ANALYTICS_ENABLED", "False")
@@ -363,6 +369,18 @@ def test_config_repr_never_exposes_secrets() -> None:
     assert "gpt-5-mini" in cfg.llm_mode_label
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"), [("", True), ("true", True), ("1", True), ("false", False), ("no", False)]
+)
+def test_config_llm_vision_flag(raw: str, expected: bool) -> None:
+    assert WebAppConfig.from_env({"LLM_VISION": raw}).llm_vision is expected
+
+
+def test_config_rejects_invalid_llm_vision() -> None:
+    with pytest.raises(ConfigError, match="LLM_VISION"):
+        WebAppConfig.from_env({"LLM_VISION": "quizas"})
+
+
 def test_config_requires_all_foundry_vars() -> None:
     cfg = WebAppConfig.from_env({"FOUNDRY_ENDPOINT": "https://x.invalid", "FOUNDRY_API_KEY": "k"})
     assert cfg.foundry_configured is False
@@ -468,7 +486,10 @@ def test_tab1_full_flow_with_fake_llm() -> None:
     res = webapp.process_document(make_fictitious_invoice())
 
     assert llm.turns == 2
-    assert res.route == "LLM Foundry con herramientas"
+    assert res.route == "LLM Foundry con herramientas + visión"
+    assert isinstance(llm.last_user_content, list), "por defecto la web envia la imagen"
+    assert res.cross_check is not None and res.cross_check["all_supported"] is True
+    assert "campos clave respaldados" in res.summary_md
     assert res.fallback_reason is None
     assert res.validation["valid"] is True
     assert res.invoice["invoice_number"] == "F001-000123"
@@ -493,6 +514,22 @@ def test_tab1_full_flow_with_fake_llm() -> None:
     assert "bytes:" not in serialized
 
 
+def test_tab1_text_only_mode_and_cross_check_flags_unsupported_number() -> None:
+    llm = FakeLLM(invoice_number="F001-000128")
+    factories = Factories(llm=llm)
+    factories.e01_engine = FakeHTR("F001-000123")
+    webapp = _webapp(factories, LLM_VISION="false")
+
+    res = webapp.process_document(make_fictitious_invoice())
+
+    assert res.route == "LLM Foundry con herramientas"
+    assert isinstance(llm.last_user_content, str)
+    assert res.validation["valid"] is True
+    assert res.invoice["extraction"]["needs_review"] is True
+    assert res.cross_check["unsupported"] == ["invoice_number"]
+    assert "sin respaldo OCR/TrOCR: `invoice_number`" in res.summary_md
+
+
 def test_tab1_degraded_flow_without_llm_uses_deterministic_fallback() -> None:
     factories = Factories(llm=None)
     factories.e01_engine = FakeHTR("F001-000123")
@@ -510,6 +547,8 @@ def test_tab1_degraded_flow_without_llm_uses_deterministic_fallback() -> None:
     assert motors["r002"] == "e01"
     assert motors["r000"] == "ocr"
     assert "respaldo determinista" in res.summary_md
+    assert res.cross_check is None
+    assert "no aplica" in res.summary_md
     assert "Respaldo determinista" in webapp.header_markdown()
 
 
@@ -530,7 +569,7 @@ def test_header_shows_mode_revision_and_pii_warning() -> None:
         FOUNDRY_DEPLOYMENT="gpt-5-mini",
     )
     header = webapp.header_markdown()
-    assert "LLM Foundry" in header
+    assert "LLM Foundry + visión" in header
     assert "gpt-5-mini" in header
     assert DEFAULT_E01_REVISION[:12] in header
     assert "No subas facturas reales" in header

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from invoice_agent.agent.agent import InvoiceAgent
+from invoice_agent.agent.crosscheck import cross_check_invoice
 from invoice_agent.agent.engines import (
     EasyOCREngine,
     OCREngine,
@@ -43,6 +44,7 @@ __all__ = [
     "TrOCREngine",
     "ValidationResult",
     "apply_validation",
+    "cross_check_invoice",
     "load_document_image",
     "route_line",
     "sanitize_for_trace",

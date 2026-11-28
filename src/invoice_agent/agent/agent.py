@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import re
 import uuid
@@ -49,6 +51,19 @@ _SYSTEM_PROMPT = (
     "(d) Extrae siempre invoice_number, issue_date y total cuando aparezcan en el texto, "
     "y valida la factura final llamando a validate_invoice."
 )
+
+# Reglas extra cuando el mensaje incluye la imagen de la pagina (ruta VLM).
+_VISION_RULES = (
+    "\n\nIMAGEN DE LA PAGINA:\n"
+    "(e) Recibes tambien la imagen del documento: es la fuente principal. Las regiones OCR "
+    "(texto, bbox, confianza) son pistas con coordenadas y pueden contener errores.\n"
+    "(f) Copia invoice_number exactamente como se ve, digito por digito: no omitas, agregues "
+    "ni cambies digitos iniciales o finales. Si un digito es ilegible, relee su region con "
+    "read_handwritten o deja el campo fuera.\n"
+    "(g) Si la imagen y el OCR discrepan en un campo clave, prefiere la imagen."
+)
+DEFAULT_VISION_MAX_SIDE = 1600
+_VISION_JPEG_QUALITY = 85
 
 # --- Extraccion determinista (fallback) -------------------------------------------------
 # Monto: etiqueta opcionalmente seguida de "(USD)", ":", codigo ISO o simbolo de moneda.
@@ -252,15 +267,75 @@ class InvoiceAgent:
         llm_client: LLMClient | None = None,
         policy: RoutingPolicy | None = None,
         max_steps: int = 6,
+        vision: bool = False,
+        vision_max_side: int = DEFAULT_VISION_MAX_SIDE,
+        cross_check: bool = False,
     ) -> None:
+        """Crea el agente.
+
+        - `vision=True` envia ademas la imagen de la pagina al LLM (ruta VLM dentro del bucle,
+          con las mismas herramientas y el reintento de validacion).
+        - `cross_check=True` exige respaldo OCR/TrOCR para los campos clave de la salida del
+          LLM; si falta, la factura queda `needs_review`. Ambos vienen apagados por defecto
+          para reproducir las evaluaciones previas (M3).
+        """
         if max_steps < 1:
             raise ValueError("max_steps debe ser >= 1")
+        if isinstance(vision_max_side, bool) or vision_max_side < 256:
+            raise ValueError("vision_max_side debe ser un entero >= 256")
         self.ocr_engine = ocr_engine
         self.htr_e01_engine = htr_e01_engine
         self.htr_base_engine = htr_base_engine
         self.llm_client = llm_client
         self.policy = policy or RoutingPolicy()
         self.max_steps = max_steps
+        self.vision = bool(vision)
+        self.vision_max_side = int(vision_max_side)
+        self.cross_check = bool(cross_check)
+
+    def _encode_page(self, image: Any) -> tuple[str, dict[str, Any]]:
+        """Data URI JPEG de la pagina reducida a `vision_max_side` (sin guardar en disco)."""
+        page = image.convert("RGB")
+        if max(page.width, page.height) > self.vision_max_side:
+            page = page.copy()
+            page.thumbnail((self.vision_max_side, self.vision_max_side))
+        buffer = io.BytesIO()
+        page.save(buffer, format="JPEG", quality=_VISION_JPEG_QUALITY, optimize=True)
+        raw = buffer.getvalue()
+        meta = {"width": page.width, "height": page.height, "jpeg_bytes": len(raw)}
+        return "data:image/jpeg;base64," + base64.b64encode(raw).decode("ascii"), meta
+
+    def _finalize_llm_invoice(
+        self,
+        invoice: dict[str, Any],
+        *,
+        evidence_texts: Sequence[str],
+        step: int,
+        trace: list[dict[str, Any]],
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Valida y, si procede, exige respaldo OCR para los campos clave."""
+        final_invoice, _ = apply_validation(invoice)
+        if not self.cross_check:
+            return final_invoice, trace
+
+        from invoice_agent.agent.crosscheck import cross_check_invoice
+
+        report = cross_check_invoice(final_invoice, evidence_texts)
+        if report["unsupported"]:
+            final_invoice.setdefault("extraction", {})["needs_review"] = True
+        trace.append(
+            sanitize_for_trace(
+                {
+                    "step": step,
+                    "action": "cross_check",
+                    **report,
+                    "needs_review": bool(
+                        (final_invoice.get("extraction") or {}).get("needs_review")
+                    ),
+                }
+            )
+        )
+        return final_invoice, trace
 
     def _run_deterministic_fallback(
         self,
@@ -363,19 +438,34 @@ class InvoiceAgent:
                 trace=trace,
             )
 
-        messages: list[dict[str, Any]] = [
-            {"role": "system", "content": _SYSTEM_PROMPT},
+        # Evidencia para la verificacion cruzada: lectura OCR original + relecturas TrOCR.
+        ocr_texts = [str(r.get("text") or "") for r in regions_payload]
+
+        def evidence() -> list[str]:
+            return ocr_texts + [r.text for r in toolbox.current_regions]
+
+        user_payload = json.dumps(
             {
-                "role": "user",
-                "content": json.dumps(
-                    {
-                        "document_id": doc_id,
-                        "regions": regions_payload,
-                        "confidence_threshold": self.policy.confidence_threshold,
-                    },
-                    ensure_ascii=False,
-                ),
+                "document_id": doc_id,
+                "regions": regions_payload,
+                "confidence_threshold": self.policy.confidence_threshold,
             },
+            ensure_ascii=False,
+        )
+        user_content: Any = user_payload
+        system_prompt = _SYSTEM_PROMPT
+        if self.vision:
+            data_uri, page_meta = self._encode_page(loaded_image)
+            user_content = [
+                {"type": "text", "text": user_payload},
+                {"type": "image_url", "image_url": {"url": data_uri, "detail": "high"}},
+            ]
+            system_prompt = _SYSTEM_PROMPT + _VISION_RULES
+            trace.append(sanitize_for_trace({"step": 1, "action": "vision_input", **page_meta}))
+
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},
         ]
 
         validation_failures = 0
@@ -449,8 +539,12 @@ class InvoiceAgent:
                         if tool_result.get("ok") and tool_result.get("valid"):
                             candidate = arguments.get("invoice")
                             if isinstance(candidate, Mapping):
-                                final_invoice, _ = apply_validation(dict(candidate))
-                                return final_invoice, trace
+                                return self._finalize_llm_invoice(
+                                    dict(candidate),
+                                    evidence_texts=evidence(),
+                                    step=step,
+                                    trace=trace,
+                                )
                         validation_failures += 1
                         if validation_failures > 1:
                             fallback_reason = "validation_retry_exhausted"
@@ -476,8 +570,12 @@ class InvoiceAgent:
                     )
                 )
                 if val_report.get("valid"):
-                    final_invoice, _ = apply_validation(parsed_invoice)
-                    return final_invoice, trace
+                    return self._finalize_llm_invoice(
+                        parsed_invoice,
+                        evidence_texts=evidence(),
+                        step=step,
+                        trace=trace,
+                    )
 
                 validation_failures += 1
                 if validation_failures > 1:

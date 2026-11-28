@@ -61,6 +61,21 @@ def _parse_threshold(raw: str) -> float:
     return value
 
 
+_TRUE_VALUES = frozenset({"1", "true", "yes", "si", "on"})
+_FALSE_VALUES = frozenset({"0", "false", "no", "off"})
+
+
+def _parse_bool(name: str, raw: str, default: bool) -> bool:
+    if not raw:
+        return default
+    value = raw.lower()
+    if value in _TRUE_VALUES:
+        return True
+    if value in _FALSE_VALUES:
+        return False
+    raise ConfigError(f"{name} debe ser true/false")
+
+
 def _parse_sha(name: str, raw: str, *, required: bool) -> str | None:
     if not raw:
         if required:
@@ -92,6 +107,8 @@ class WebAppConfig:
     azure_client_id: str | None = None
     foundry_configured: bool = False
     foundry_deployment: str | None = None
+    # Ruta VLM: el LLM recibe tambien la imagen de la pagina (solo si Foundry esta configurado).
+    llm_vision: bool = True
 
     def __post_init__(self) -> None:
         # Revalida tambien los objetos construidos a mano (p. ej. en pruebas).
@@ -122,7 +139,8 @@ class WebAppConfig:
     @property
     def llm_mode_label(self) -> str:
         if self.foundry_configured:
-            return f"LLM Foundry (deployment `{self.foundry_deployment}`)"
+            route = "LLM Foundry + visión" if self.llm_vision else "LLM Foundry (solo texto)"
+            return f"{route} (deployment `{self.foundry_deployment}`)"
         return "Respaldo determinista (sin variables FOUNDRY_*)"
 
     @classmethod
@@ -153,6 +171,7 @@ class WebAppConfig:
             foundry_deployment=(
                 _get(source, "FOUNDRY_DEPLOYMENT") or None if foundry_configured else None
             ),
+            llm_vision=_parse_bool("LLM_VISION", _get(source, "LLM_VISION"), default=True),
         )
 
     def __repr__(self) -> str:
@@ -164,7 +183,7 @@ class WebAppConfig:
             f"e00_model_id={self.e00_model_id!r}, e00_revision={self.e00_revision!r}, "
             f"storage_enabled={self.storage_enabled!r}, "
             f"azure_client_id={'<set>' if self.azure_client_id else None!r}, "
-            f"foundry_configured={self.foundry_configured!r})"
+            f"foundry_configured={self.foundry_configured!r}, llm_vision={self.llm_vision!r})"
         )
 
     __str__ = __repr__

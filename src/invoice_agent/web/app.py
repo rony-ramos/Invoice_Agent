@@ -405,6 +405,7 @@ class DocumentResult:
     fallback_reason: str | None
     latency_s: float
     review_defaults: dict[str, str] = field(default_factory=dict)
+    cross_check: dict[str, Any] | None = None
 
 
 def _resolve_upload(file_value: Any) -> str | None:
@@ -505,6 +506,9 @@ class WebApp:
             htr_base_engine=None,  # E00 solo en la Pestana 2 (ahorra RAM y cold start)
             llm_client=llm_client,
             policy=RoutingPolicy(confidence_threshold=self.config.policy_threshold),
+            vision=self.config.llm_vision,
+            # Siempre en la web: un campo clave sin respaldo OCR/TrOCR va a revision humana.
+            cross_check=True,
         )
         start = time.perf_counter()
         invoice, trace = agent.run(document, document_id=f"web-{uuid.uuid4().hex[:12]}")
@@ -518,11 +522,22 @@ class WebApp:
         )
         if llm_client is None and self.registry.llm_error:
             fallback = f"llm_init_error:{self.registry.llm_error}"
-        route = (
-            "LLM Foundry con herramientas"
-            if used_llm and not fallback
-            else ("respaldo determinista")
-        )
+        used_vision = any(s.get("action") == "vision_input" for s in trace)
+        if used_llm and not fallback:
+            route = "LLM Foundry con herramientas" + (" + visión" if used_vision else "")
+        else:
+            route = "respaldo determinista"
+        cross_check = next((s for s in trace if s.get("action") == "cross_check"), None)
+        if cross_check is None:
+            check_md = "no aplica (el respaldo determinista siempre pide revisión)"
+        elif cross_check.get("unsupported"):
+            check_md = (
+                "⚠️ sin respaldo OCR/TrOCR: "
+                + ", ".join(f"`{name}`" for name in cross_check["unsupported"])
+                + " → revisión humana"
+            )
+        else:
+            check_md = "✅ campos clave respaldados por OCR/TrOCR"
         rereads = sum(r["motor"] != "ocr" for r in regions)
         needs_review = (invoice.get("extraction") or {}).get("needs_review")
         summary = (
@@ -530,7 +545,8 @@ class WebApp:
             f"**Regiones:** {len(regions)} · **Relecturas HTR:** {rereads} · "
             f"**Latencia:** {latency_s:.1f} s  \n"
             f"**Validación:** {'✅ válida' if validation['valid'] else '❌ con errores'} · "
-            f"**needs_review:** {needs_review}"
+            f"**needs_review:** {needs_review}  \n"
+            f"**Verificación cruzada:** {check_md}"
         )
         rows = [
             [r["region_id"], r["motor"], r["motivo"], r["texto"], round(r["confianza"], 3)]
@@ -546,6 +562,7 @@ class WebApp:
             route=route,
             fallback_reason=fallback,
             latency_s=latency_s,
+            cross_check=cross_check,
             review_defaults={
                 "invoice_number": str(invoice.get("invoice_number") or ""),
                 "issue_date": str(invoice.get("issue_date") or ""),
