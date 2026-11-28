@@ -24,6 +24,9 @@ DEFAULT_E02_REVISION = "b41fe56d01558c5d4c087d76dce76c5e902dd9d4"
 # Modelo HTR que relee las regiones dudosas en la Pestana 1.
 HTR_MODELS = ("e02", "e01")
 DEFAULT_HTR_MODEL = "e02"
+# Dataset privado de facturas sinteticas (plantillas de prueba de la UI), fijado por SHA.
+DEFAULT_DIFFUSION_DATASET_REPO = "prxhh/invoice-agent-diffusion-v1"
+DEFAULT_DIFFUSION_DATASET_REVISION = "41372f5737d9edda4ee48d201c9576d559499adb"
 
 # Variables minimas para que `FoundryLLMClient` pueda construirse.
 FOUNDRY_REQUIRED_VARS = ("FOUNDRY_ENDPOINT", "FOUNDRY_API_KEY", "FOUNDRY_DEPLOYMENT")
@@ -125,6 +128,9 @@ class WebAppConfig:
     foundry_deployment: str | None = None
     # Ruta VLM: el LLM recibe tambien la imagen de la pagina (solo si Foundry esta configurado).
     llm_vision: bool = True
+    # Plantillas de prueba (split `test`) que se descargan perezosamente en runtime.
+    diffusion_dataset_repo: str = DEFAULT_DIFFUSION_DATASET_REPO
+    diffusion_dataset_revision: str = DEFAULT_DIFFUSION_DATASET_REVISION
 
     def __post_init__(self) -> None:
         # Revalida tambien los objetos construidos a mano (p. ej. en pruebas).
@@ -136,6 +142,8 @@ class WebAppConfig:
         _parse_sha("E00_REVISION", self.e00_revision or "", required=False)
         _parse_repo("E02_HUB_REPO", self.e02_hub_repo)
         _parse_sha("E02_REVISION", self.e02_revision, required=True)
+        _parse_repo("DIFFUSION_DATASET_REPO", self.diffusion_dataset_repo)
+        _parse_sha("DIFFUSION_DATASET_REVISION", self.diffusion_dataset_revision, required=True)
         if self.default_htr_model not in HTR_MODELS:
             raise ConfigError(f"DEFAULT_HTR_MODEL debe ser uno de {', '.join(HTR_MODELS)}")
         if self.storage_account_name and not _STORAGE_ACCOUNT_RE.fullmatch(
@@ -202,6 +210,16 @@ class WebAppConfig:
                 _get(source, "FOUNDRY_DEPLOYMENT") or None if foundry_configured else None
             ),
             llm_vision=_parse_bool("LLM_VISION", _get(source, "LLM_VISION"), default=True),
+            diffusion_dataset_repo=_parse_repo(
+                "DIFFUSION_DATASET_REPO",
+                _get(source, "DIFFUSION_DATASET_REPO") or DEFAULT_DIFFUSION_DATASET_REPO,
+            ),
+            diffusion_dataset_revision=_parse_sha(
+                "DIFFUSION_DATASET_REVISION",
+                _get(source, "DIFFUSION_DATASET_REVISION") or DEFAULT_DIFFUSION_DATASET_REVISION,
+                required=True,
+            )
+            or DEFAULT_DIFFUSION_DATASET_REVISION,
         )
 
     def __repr__(self) -> str:
@@ -215,13 +233,17 @@ class WebAppConfig:
             f"default_htr_model={self.default_htr_model!r}, "
             f"storage_enabled={self.storage_enabled!r}, "
             f"azure_client_id={'<set>' if self.azure_client_id else None!r}, "
-            f"foundry_configured={self.foundry_configured!r}, llm_vision={self.llm_vision!r})"
+            f"foundry_configured={self.foundry_configured!r}, llm_vision={self.llm_vision!r}, "
+            f"diffusion_dataset_repo={self.diffusion_dataset_repo!r}, "
+            f"diffusion_dataset_revision={self.diffusion_dataset_revision!r})"
         )
 
     __str__ = __repr__
 
 
 __all__ = [
+    "DEFAULT_DIFFUSION_DATASET_REPO",
+    "DEFAULT_DIFFUSION_DATASET_REVISION",
     "DEFAULT_E00_MODEL_ID",
     "DEFAULT_E01_REVISION",
     "DEFAULT_E02_HUB_REPO",
