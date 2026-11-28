@@ -60,7 +60,9 @@ HTR_HEADERS = ["modelo", "transcripcion", "confianza", "latencia ms", "CER", "WE
 PII_WARNING_MD = (
     "> ⚠️ **No subas facturas reales ni documentos con datos personales (PII).** "
     "Demo académica: usa la factura ficticia o documentos inventados. Con el LLM Foundry "
-    "activo, el texto reconocido se envía al deployment de Azure AI Foundry."
+    "activo y la visión habilitada (`LLM_VISION`, activa por defecto) se envían al deployment "
+    "de Azure AI Foundry **tanto el texto reconocido como la imagen de la página**; con "
+    "`LLM_VISION=false` solo se envía el texto."
 )
 
 

@@ -577,6 +577,15 @@ def test_header_shows_mode_revision_and_pii_warning() -> None:
     assert "k-secret" not in header
 
 
+def test_pii_warning_discloses_that_image_and_text_are_sent() -> None:
+    from invoice_agent.web.app import PII_WARNING_MD
+
+    assert "Azure AI Foundry" in PII_WARNING_MD
+    assert "texto reconocido" in PII_WARNING_MD
+    assert "imagen de la página" in PII_WARNING_MD
+    assert "LLM_VISION=false" in PII_WARNING_MD
+
+
 def test_draw_regions_colors_boxes_by_engine_without_mutating_input() -> None:
     base = Image.new("RGB", (200, 120), "white")
     regions = [
