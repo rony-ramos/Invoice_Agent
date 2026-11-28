@@ -61,6 +61,8 @@ class LLMResponse:
     content: str | None = None
     tool_calls: tuple[ToolCall, ...] = ()
     finish_reason: str | None = None
+    # Tokens reportados por el proveedor: {"prompt_tokens": int, "completion_tokens": int}.
+    usage: Mapping[str, int] | None = None
 
 
 @runtime_checkable
@@ -288,4 +290,17 @@ class FoundryLLMClient:
             content=getattr(message, "content", None),
             tool_calls=tuple(parsed_calls),
             finish_reason=getattr(choice, "finish_reason", None),
+            usage=_extract_usage(getattr(completion, "usage", None)),
         )
+
+
+def _extract_usage(raw: Any) -> dict[str, int] | None:
+    """Normaliza `completion.usage` (objeto del SDK o dict) a enteros; None si no viene."""
+    if raw is None:
+        return None
+    usage: dict[str, int] = {}
+    for key in ("prompt_tokens", "completion_tokens"):
+        value = raw.get(key) if isinstance(raw, Mapping) else getattr(raw, key, None)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            usage[key] = value
+    return usage or None
