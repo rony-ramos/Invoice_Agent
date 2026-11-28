@@ -15,7 +15,11 @@ from invoice_agent.agent.engines import OCREngine, load_document_image
 from invoice_agent.agent.llm import LLMClient, LLMResponse, ToolCall, sanitize_for_trace
 from invoice_agent.agent.policy import RoutingPolicy
 from invoice_agent.agent.tools import TOOL_SPECS, AgentToolbox
-from invoice_agent.agent.validate import apply_validation
+from invoice_agent.agent.validate import (
+    DEFAULT_FISCAL_PROFILE,
+    apply_validation,
+    normalize_fiscal_profile,
+)
 
 _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL | re.IGNORECASE)
 
@@ -270,6 +274,7 @@ class InvoiceAgent:
         vision: bool = False,
         vision_max_side: int = DEFAULT_VISION_MAX_SIDE,
         cross_check: bool = False,
+        fiscal_profile: str = DEFAULT_FISCAL_PROFILE,
     ) -> None:
         """Crea el agente.
 
@@ -278,6 +283,8 @@ class InvoiceAgent:
         - `cross_check=True` exige respaldo OCR/TrOCR para los campos clave de la salida del
           LLM; si falta, la factura queda `needs_review`. Ambos vienen apagados por defecto
           para reproducir las evaluaciones previas (M3).
+        - `fiscal_profile` (`GEN` | `PE` | `AR`) agrega las reglas fiscales por pais de
+          `validate.py` a la herramienta `validate_invoice` y a la validacion final.
         """
         if max_steps < 1:
             raise ValueError("max_steps debe ser >= 1")
@@ -292,6 +299,7 @@ class InvoiceAgent:
         self.vision = bool(vision)
         self.vision_max_side = int(vision_max_side)
         self.cross_check = bool(cross_check)
+        self.fiscal_profile = normalize_fiscal_profile(fiscal_profile)
 
     def _encode_page(self, image: Any) -> tuple[str, dict[str, Any]]:
         """Data URI JPEG de la pagina reducida a `vision_max_side` (sin guardar en disco)."""
@@ -314,7 +322,7 @@ class InvoiceAgent:
         trace: list[dict[str, Any]],
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """Valida y, si procede, exige respaldo OCR para los campos clave."""
-        final_invoice, _ = apply_validation(invoice)
+        final_invoice, _ = apply_validation(invoice, fiscal_profile=self.fiscal_profile)
         if not self.cross_check:
             return final_invoice, trace
 
@@ -378,7 +386,7 @@ class InvoiceAgent:
                 "needs_review": True,
             },
         }
-        final_invoice, validation = apply_validation(candidate)
+        final_invoice, validation = apply_validation(candidate, fiscal_profile=self.fiscal_profile)
         final_invoice.setdefault("extraction", {})["needs_review"] = True
 
         trace.append(
@@ -413,6 +421,7 @@ class InvoiceAgent:
             self.ocr_engine,
             self.htr_e01_engine,
             htr_base_engine=self.htr_base_engine,
+            fiscal_profile=self.fiscal_profile,
         )
         trace: list[dict[str, Any]] = []
 

@@ -617,6 +617,40 @@ def test_tab1_text_only_mode_and_cross_check_flags_unsupported_number() -> None:
     assert "sin respaldo OCR/TrOCR: `invoice_number`" in res.summary_md
 
 
+@pytest.mark.parametrize(
+    ("profile", "valid"), [(None, True), ("GEN", True), ("pe", True), ("AR", False)]
+)
+def test_tab1_fiscal_profile_selector(profile: str | None, valid: bool) -> None:
+    factories = Factories(llm=FakeLLM())
+    factories.e02_engine = FakeHTR("F001-000123")
+    webapp = _webapp(factories)
+
+    res = webapp.process_document(make_fictitious_invoice(), None, None, profile)
+
+    expected = (profile or "GEN").upper()
+    assert res.validation["fiscal_profile"] == expected
+    assert f"**Perfil fiscal:** {expected}" in res.summary_md
+    tool_results = [s["result"] for s in res.trace if s["action"] == "tool:validate_invoice"]
+    assert tool_results and all(r["fiscal_profile"] == expected for r in tool_results)
+    if valid:
+        assert res.validation["valid"] is True
+        assert res.route.startswith("LLM Foundry")
+    else:
+        # La factura del LLM en PEN no cumple el perfil AR (ARS/USD): la herramienta se lo
+        # dice, falla el reintento y la factura termina en el respaldo con revision humana.
+        assert any("currency" in e for e in tool_results[0]["fiscal_errors"])
+        assert res.route == "respaldo determinista"
+        assert res.invoice["extraction"]["needs_review"] is True
+
+
+def test_tab1_rejects_unknown_fiscal_profile_before_loading_engines() -> None:
+    factories = Factories()
+    webapp = _webapp(factories)
+    with pytest.raises(UserFacingError, match="Perfil fiscal"):
+        webapp.process_document(make_fictitious_invoice(), None, None, "MX")
+    assert not any(webapp.registry.status().values())
+
+
 def test_tab1_degraded_flow_without_llm_uses_deterministic_fallback() -> None:
     factories = Factories(llm=None)
     factories.e02_engine = FakeHTR("F001-000123")

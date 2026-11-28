@@ -341,6 +341,45 @@ def test_cross_check_is_off_by_default_to_reproduce_m3() -> None:
     assert not any(s["action"] == "cross_check" for s in trace)
 
 
+class _VendorLLM(ValidatingLLM):
+    def __init__(self, tax_id: str) -> None:
+        super().__init__("9518")
+        self.tax_id = tax_id
+
+    def chat(self, messages: Sequence[Mapping[str, Any]], tools: Any = None) -> LLMResponse:
+        response = super().chat(messages, tools)
+        invoice = dict(response.tool_calls[0].arguments["invoice"])
+        invoice.update(currency="PEN", vendor={"name": "Proveedor ficticio", "tax_id": self.tax_id})
+        return LLMResponse(tool_calls=(ToolCall("c1", "validate_invoice", {"invoice": invoice}),))
+
+
+@pytest.mark.parametrize(
+    ("profile", "tax_id", "needs_review"),
+    [("GEN", "123", False), ("PE", "20000000001", False), ("PE", "20000000002", True)],
+)
+def test_agent_applies_the_fiscal_profile_to_the_final_validation(
+    profile: str, tax_id: str, needs_review: bool
+) -> None:
+    agent = InvoiceAgent(
+        FakeOCR(_regions()), FakeHTR("x"), llm_client=_VendorLLM(tax_id), fiscal_profile=profile
+    )
+    invoice, _ = agent.run(_page(800, 400))
+    assert invoice["vendor"]["tax_id"] == tax_id
+    assert invoice["extraction"]["needs_review"] is needs_review
+
+
+def test_agent_tool_reports_fiscal_errors_to_the_llm() -> None:
+    agent = InvoiceAgent(
+        FakeOCR(_regions()), FakeHTR("x"), llm_client=_VendorLLM("123"), fiscal_profile="PE"
+    )
+    invoice, trace = agent.run(_page(800, 400))
+    tool_steps = [s for s in trace if s["action"] == "tool:validate_invoice"]
+    assert tool_steps and tool_steps[0]["result"]["fiscal_errors"]
+    assert invoice["extraction"]["needs_review"] is True
+    with pytest.raises(ValueError, match="fiscal_profile"):
+        InvoiceAgent(FakeOCR([]), FakeHTR("x"), fiscal_profile="MX")
+
+
 def test_vision_max_side_is_validated() -> None:
     with pytest.raises(ValueError, match="vision_max_side"):
         InvoiceAgent(FakeOCR([]), FakeHTR("x"), vision_max_side=100)

@@ -35,7 +35,12 @@ from typing import Any
 from invoice_agent.agent.agent import InvoiceAgent
 from invoice_agent.agent.engines import Recognition, load_document_image
 from invoice_agent.agent.policy import RoutingPolicy
-from invoice_agent.agent.validate import validate_invoice
+from invoice_agent.agent.validate import (
+    DEFAULT_FISCAL_PROFILE,
+    FISCAL_PROFILES,
+    normalize_fiscal_profile,
+    validate_invoice,
+)
 from invoice_agent.evaluation.metrics import cer, wer
 from invoice_agent.web.annotations import AnnotationError, AnnotationStore
 from invoice_agent.web.config import HTR_MODELS, WebAppConfig
@@ -495,6 +500,14 @@ class WebApp:
             + f"  \n**Anotaciones:** {cfg.storage_mode_label}"
         )
 
+    @staticmethod
+    def resolve_fiscal_profile(fiscal_profile: Any = None) -> str:
+        """`GEN` | `PE` | `AR` elegido en la UI (`GEN` si no se indica)."""
+        try:
+            return normalize_fiscal_profile(fiscal_profile)
+        except ValueError as exc:
+            raise UserFacingError("Perfil fiscal no válido: elige GEN, PE o AR.") from exc
+
     def resolve_htr_model(self, htr_model: Any = None) -> str:
         """`e01`/`e02` elegido en la UI o el de `DEFAULT_HTR_MODEL` si no se indica."""
         if htr_model is None or (isinstance(htr_model, str) and not htr_model.strip()):
@@ -545,8 +558,10 @@ class WebApp:
         image: Any = None,
         file_value: Any = None,
         htr_model: Any = None,
+        fiscal_profile: Any = DEFAULT_FISCAL_PROFILE,
     ) -> DocumentResult:
         htr_name = self.resolve_htr_model(htr_model)
+        profile = self.resolve_fiscal_profile(fiscal_profile)
         document = self.load_input(image, file_value)
         ocr_engine = self.registry.ocr()
         # El modelo elegido ocupa el puesto `e01` (HTR ajustado) del agente.
@@ -561,12 +576,13 @@ class WebApp:
             vision=self.config.llm_vision,
             # Siempre en la web: un campo clave sin respaldo OCR/TrOCR va a revision humana.
             cross_check=True,
+            fiscal_profile=profile,
         )
         start = time.perf_counter()
         invoice, trace = agent.run(document, document_id=f"web-{uuid.uuid4().hex[:12]}")
         latency_s = time.perf_counter() - start
 
-        validation = validate_invoice(invoice).to_dict()
+        validation = validate_invoice(invoice, fiscal_profile=profile).to_dict()
         regions = regions_from_trace(
             trace, htr.calls, self.config.policy_threshold, primary_label=htr_name
         )
@@ -600,7 +616,7 @@ class WebApp:
             f"**Regiones:** {len(regions)} · **Relecturas HTR:** {rereads} · "
             f"**Latencia:** {latency_s:.1f} s  \n"
             f"**Validación:** {'✅ válida' if validation['valid'] else '❌ con errores'} · "
-            f"**needs_review:** {needs_review}  \n"
+            f"**needs_review:** {needs_review} · **Perfil fiscal:** {profile}  \n"
             f"**Verificación cruzada:** {check_md}"
         )
         rows = [
@@ -719,8 +735,12 @@ def build_demo(webapp: WebApp) -> Any:
     """Construye la interfaz Gradio (sin lanzarla)."""
     import gradio as gr
 
-    def on_process(image: Any, file_value: Any, htr_model: Any) -> tuple[Any, ...]:
-        res: DocumentResult = _ui_call(webapp.process_document, image, file_value, htr_model)
+    def on_process(
+        image: Any, file_value: Any, htr_model: Any, fiscal_profile: Any
+    ) -> tuple[Any, ...]:
+        res: DocumentResult = _ui_call(
+            webapp.process_document, image, file_value, htr_model, fiscal_profile
+        )
         d = res.review_defaults
         return (
             res.annotated_image,
@@ -767,6 +787,12 @@ def build_demo(webapp: WebApp) -> Any:
                         choices=[("TrOCR-E02 (facturas-es)", "e02"), ("TrOCR-E01", "e01")],
                         value=webapp.config.default_htr_model,
                         label="Modelo HTR para relecturas manuscritas",
+                    )
+                    fiscal_choice = gr.Radio(
+                        choices=list(FISCAL_PROFILES),
+                        value=DEFAULT_FISCAL_PROFILE,
+                        label="Perfil fiscal (GEN = sin reglas por país; PE = RUC/PEN-USD; "
+                        "AR = CUIT/ARS-USD)",
                     )
                     with gr.Row():
                         example_btn = gr.Button("Cargar factura ficticia (ES)")
@@ -820,7 +846,7 @@ def build_demo(webapp: WebApp) -> Any:
                 rev_record,
                 rev_file,
             ]
-            process_inputs = [doc_image, doc_file, htr_choice]
+            process_inputs = [doc_image, doc_file, htr_choice, fiscal_choice]
             process_btn.click(on_process, process_inputs, process_outputs)
             example_btn.click(on_load_example, None, [doc_image, doc_file]).then(
                 on_process, process_inputs, process_outputs
