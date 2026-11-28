@@ -99,6 +99,92 @@ def test_normalize_identifier() -> None:
     assert normalize_identifier("#INV/2024.001") == "1NV2024001"
 
 
+# --- Homografos, anos de 2 digitos y prefijos de numeracion -------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "texts"),
+    [
+        (505.45, ["SOS.4S"]),
+        (505.45, ["Importe total: SOS.4S SOLES"]),
+        (505.45, ["S/ SOS.4S"]),
+        (59000.0, ["S9.000"]),
+        (1.5, ["Total l.5O"]),
+    ],
+)
+def test_total_accepts_ocr_homographs_in_numeric_tokens(value: float, texts: list[str]) -> None:
+    assert _supported("total", value, *texts) is True
+
+
+@pytest.mark.parametrize(
+    ("text", "forbidden"),
+    [
+        ("SOLES", ()),
+        ("SAC", ()),
+        ("S/N", ()),
+        ("S001-012", (5001.0, 5001.012)),
+        ("S001-0010", (5001.0, 50010010.0)),
+        ("B001-005", (8001.0,)),
+        ("IO", (10.0,)),
+    ],
+)
+def test_homographs_never_touch_words_or_series(text: str, forbidden: tuple[float, ...]) -> None:
+    from invoice_agent.agent.crosscheck import _amounts
+
+    amounts = _amounts([text])
+    if not any(ch.isdigit() for ch in text):
+        assert amounts == []
+    for value in forbidden:
+        assert value not in amounts
+    assert _supported("total", 5001.0, text) is False
+
+
+def test_series_identifier_is_not_altered_by_homograph_rules() -> None:
+    assert _supported("invoice_number", "S001-0010", "Serie S001-0010") is True
+    assert _supported("invoice_number", "5001-0010", "Serie S001-0010") is False
+
+
+@pytest.mark.parametrize(
+    ("texts", "expected"),
+    [
+        (["Fecha: 15-5-26"], "2026-05-15"),
+        (["Fecha: 15/05/26"], "2026-05-15"),
+        (["Date: 5/15/26"], "2026-05-15"),
+        (["Fecha 01.02.69"], "2069-02-01"),
+        (["Fecha 01.02.70"], "1970-02-01"),
+    ],
+)
+def test_issue_date_accepts_two_digit_years(texts: list[str], expected: str) -> None:
+    assert _supported("issue_date", expected, *texts) is True
+
+
+@pytest.mark.parametrize("text", ["15-05/26", "F001-15-5-26", "15-5-260", "Ref 15-5-26-1"])
+def test_two_digit_year_rule_ignores_numbers_embedded_in_codes(text: str) -> None:
+    assert _supported("issue_date", "2026-05-15", text) is False
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "N.º F001-00123",
+        "Nº F001-00123",
+        "N°F001-00123",
+        "Nro. F001-00123",
+        "Nro.F001-00123",
+        "No.F001-00123",
+        "Factura N.ºF001-00123",
+    ],
+)
+def test_invoice_number_tolerates_numbering_prefixes(text: str) -> None:
+    assert _supported("invoice_number", "F001-00123", text) is True
+
+
+@pytest.mark.parametrize("text", ["Nro.9518", "N.º 9518", "No.9518", "Invoice No: 9518"])
+def test_numbering_prefixes_keep_short_substring_protection(text: str) -> None:
+    assert _supported("invoice_number", "518", text) is False
+    assert _supported("invoice_number", "9518", text) is True
+
+
 # --- Agente: ruta VLM + verificacion cruzada -------------------------------------------------
 
 

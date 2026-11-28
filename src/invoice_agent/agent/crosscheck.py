@@ -14,9 +14,15 @@ Reglas (conservadoras: ante la duda, revision humana):
   consecutivos, o con una parte separada por `-`/`/`/`.`), tras normalizar mayusculas, quitar
   separadores y unificar las confusiones OCR `O->0` e `I/L->1`. Nunca basta una subcadena:
   `518` no queda respaldado por `9518`.
-- `total`: algun importe del texto debe coincidir con una tolerancia de 0.01.
-- `issue_date`: alguna fecha del texto debe coincidir, aceptando ambas lecturas DD/MM y MM/DD
-  y meses por nombre en ingles o espanol.
+  Las etiquetas de numeracion (`N.º`, `Nº`, `Nro.`, `No.`) delante del identificador se
+  ignoran: `Nro.F001-00123` respalda `F001-00123`.
+- `total`: algun importe del texto debe coincidir con una tolerancia de 0.01. En tokens con
+  evidencia numerica (al menos un digito y forma de monto) se corrigen los homografos OCR
+  `S/s->5`, `O/o->0`, `I/l->1` (`SOS.4S` -> 505.45). Nunca se tocan palabras (`SOLES`,
+  `SAC`, `S/N`) ni series con guion (`S001-0010`).
+- `issue_date`: alguna fecha del texto debe coincidir, aceptando ambas lecturas DD/MM y MM/DD,
+  anos de 2 digitos (`15-5-26`; `00-69` -> `2000-2069`, `70-99` -> `1970-1999`) y meses por
+  nombre en ingles o espanol.
 """
 
 from __future__ import annotations
@@ -49,6 +55,24 @@ _DAY_MONTH_NAME_RE = re.compile(
     re.IGNORECASE,
 )
 _YMD_SLASH_RE = re.compile(r"\b(\d{4})[/.](\d{1,2})[/.](\d{1,2})\b")
+# Fecha numerica con ano de 2 digitos (`15-5-26`, `15/05/26`), mismo separador en ambos lados
+# y sin formar parte de un numero mayor (`15/05/2026` lo cubren las reglas de 4 digitos).
+_SHORT_YEAR_DATE_RE = re.compile(r"(?<![\d/.\-])(\d{1,2})([/.\-])(\d{1,2})\2(\d{2})(?![\d/.\-])")
+SHORT_YEAR_PIVOT = 70  # 00-69 -> 2000-2069; 70-99 -> 1970-1999
+
+# Homografos OCR en importes: solo dentro de tokens con digitos y forma de monto. El token no
+# puede pegarse a letras/digitos ni a un guion (series `S001-0010`) ni seguir con `/` (`S/N`).
+_AMOUNT_HOMOGRAPHS = str.maketrans({"S": "5", "s": "5", "O": "0", "o": "0", "I": "1", "l": "1"})
+_HOMOGRAPH_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9.,\-])([0-9SsOoIl]+(?:[.,][0-9SsOoIl]+)*)(?![A-Za-z0-9\-/]|[.,][A-Za-z0-9])"
+)
+_AMOUNT_SHAPE_RE = re.compile(r"\d{1,3}(?:[,.]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?")
+
+# Etiquetas de numeracion delante del identificador: `N.º`, `Nº`, `N°`, `Nro.`, `No.`, `Num.`.
+_NUMBER_LABEL_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:n\s*\.?\s*[º°ª]\.?|nro\b\.?|n[uú]m\b\.?|no\.)\s*",
+    re.IGNORECASE,
+)
 
 
 def normalize_identifier(value: Any) -> str:
@@ -61,6 +85,11 @@ def _identifier_candidates(texts: Iterable[str]) -> set[str]:
     tokens: list[str] = []
     for text in texts:
         tokens.extend(_TOKEN_RE.findall(text))
+        # Variante sin etiquetas de numeracion: `Nro.F001-00123` -> `F001-00123`. Solo anade
+        # candidatos completos; nunca subcadenas de un token.
+        stripped = _NUMBER_LABEL_RE.sub(" ", text)
+        if stripped != text:
+            tokens.extend(_TOKEN_RE.findall(stripped))
     candidates: set[str] = set()
     for i, token in enumerate(tokens):
         candidates.add(normalize_identifier(token))
@@ -72,6 +101,24 @@ def _identifier_candidates(texts: Iterable[str]) -> set[str]:
     return candidates
 
 
+def _homograph_amounts(text: str) -> list[float]:
+    """Importes de tokens con homografos OCR (`SOS.4S` -> 505.45), con criterio conservador."""
+    found: list[float] = []
+    for match in _HOMOGRAPH_TOKEN_RE.finditer(text):
+        token = match.group(1)
+        if not any(ch.isdigit() for ch in token) or token.isdigit():
+            continue  # sin evidencia numerica, o ya cubierto por `_AMOUNT_RE`
+        if not any(ch in "SsOoIl" for ch in token):
+            continue
+        mapped = token.translate(_AMOUNT_HOMOGRAPHS)
+        if not _AMOUNT_SHAPE_RE.fullmatch(mapped):
+            continue
+        value = _parse_amount(mapped)
+        if value is not None and math.isfinite(value):
+            found.append(value)
+    return found
+
+
 def _amounts(texts: Iterable[str]) -> list[float]:
     found: list[float] = []
     for text in texts:
@@ -79,6 +126,7 @@ def _amounts(texts: Iterable[str]) -> list[float]:
             value = _parse_amount(match.group(1))
             if value is not None and math.isfinite(value):
                 found.append(value)
+        found.extend(_homograph_amounts(text))
     return found
 
 
@@ -104,6 +152,13 @@ def _dates(texts: Iterable[str]) -> set[str]:
             iso = _safe_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
             if iso:
                 found.add(iso)
+        for m in _SHORT_YEAR_DATE_RE.finditer(text):
+            first, second, yy = int(m.group(1)), int(m.group(3)), int(m.group(4))
+            year = 2000 + yy if yy < SHORT_YEAR_PIVOT else 1900 + yy
+            for day, month in ((first, second), (second, first)):
+                iso = _safe_date(year, month, day)
+                if iso:
+                    found.add(iso)
     return found
 
 
