@@ -72,6 +72,8 @@ python -m invoice_agent.evaluation.ds03 --split test --variants hybrid,vlm_agent
   - `hybrid_xcheck`: `hybrid` con verificación cruzada.
   - `vlm_agent`: agente con la imagen de la página.
   - `vlm_agent_xcheck`: `vlm_agent` con verificación cruzada.
+  - `vlm_agent_xcheck_crop`: `vlm_agent_xcheck` con 1 reintento visual por recorte de los campos
+    sin respaldo. Las demás variantes fijan `max_crop_retries=0` para reproducir sus cifras.
   - `vlm_direct`: una llamada VLM sin OCR.
   - El LLM y los motores se configuran con las mismas variables de entorno que la app web (`FOUNDRY_*`,
     `HF_HUB_REPO`, `E01_REVISION`).

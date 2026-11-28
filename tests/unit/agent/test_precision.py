@@ -413,3 +413,274 @@ def test_review_metrics_edge_cases() -> None:
     assert review_metrics([])["auto_accept_rate"] == 0.0
     with pytest.raises(ValueError, match="needs_review"):
         review_metrics([{"needs_review": "no", "correct": True}])
+
+
+# --- Reintento visual focalizado por recorte -------------------------------------------------
+
+
+class CropAwareLLM:
+    """Primer turno: valida `first_number`; llamada de recorte (sin tools): `crop_answer`."""
+
+    def __init__(self, first_number: str, crop_answer: Mapping[str, Any] | None = None) -> None:
+        self.first_number = first_number
+        self.crop_answer = dict(crop_answer or {})
+        self.calls: list[list[dict[str, Any]]] = []
+
+    def chat(self, messages: Sequence[Mapping[str, Any]], tools: Any = None) -> LLMResponse:
+        self.calls.append([dict(m) for m in messages])
+        if tools is None:
+            return LLMResponse(content=json.dumps(self.crop_answer))
+        content = messages[1]["content"]
+        text = content if isinstance(content, str) else content[0]["text"]
+        invoice = {
+            "document_id": json.loads(text)["document_id"],
+            "document_type": "invoice",
+            "invoice_number": self.first_number,
+            "issue_date": "2026-11-20",
+            "total": 87.2,
+            "extraction": {"engine": "fake-llm", "confidence": 0.9},
+        }
+        return LLMResponse(tool_calls=(ToolCall("c1", "validate_invoice", {"invoice": invoice}),))
+
+
+def _steps(trace: list[dict[str, Any]], action: str) -> list[dict[str, Any]]:
+    return [s for s in trace if s["action"] == action]
+
+
+def test_crop_retry_corrects_an_unsupported_field_with_vision() -> None:
+    llm = CropAwareLLM("058", {"invoice_number": "9518"})
+    agent = InvoiceAgent(
+        FakeOCR(_regions(number_text="?5l8", number_conf=0.2)),
+        FakeHTR("9518"),
+        llm_client=llm,
+        vision=True,
+        cross_check=True,
+    )
+    invoice, trace = agent.run(_page(800, 400))
+
+    assert invoice["invoice_number"] == "9518"
+    assert invoice["extraction"]["needs_review"] is False
+    assert len(llm.calls) == 2, "exactamente 1 llamada extra (el reintento)"
+
+    crop_messages = llm.calls[1]
+    assert "verificador" in crop_messages[0]["content"]
+    parts = crop_messages[1]["content"]
+    request = json.loads(parts[0]["text"])
+    assert request["fields"][0]["field"] == "invoice_number"
+    assert request["fields"][0]["current_value"] == "058"
+    images = [p for p in parts if p["type"] == "image_url"]
+    assert len(images) == 1
+    sent = Image.open(io.BytesIO(base64.b64decode(images[0]["image_url"]["url"].split(",")[1])))
+
+    retry = _steps(trace, "crop_retry")
+    assert len(retry) == 1
+    crop = retry[0]["crops"][0]
+    x1, y1, x2, y2 = crop["bbox"]
+    assert 0 <= x1 < x2 <= 800 and 0 <= y1 < y2 <= 400
+    assert set(crop["region_ids"]) == {"r0", "r1"}, "etiqueta + valor del mismo renglon"
+    assert sent.width > (x2 - x1), "el recorte se envia ampliado"
+    assert retry[0]["applied"] == {"invoice_number": "9518"}
+    assert retry[0]["htr_texts"] == {"invoice_number": "9518"}
+
+    checks = _steps(trace, "cross_check")
+    assert [c["all_supported"] for c in checks] == [False, True]
+    assert checks[-1]["after_crop_retry"] == 1
+    assert "base64" not in json.dumps(trace)
+
+
+def test_crop_retry_keeps_needs_review_when_the_conflict_persists() -> None:
+    llm = CropAwareLLM("058", {"invoice_number": "9518"})
+    agent = InvoiceAgent(
+        FakeOCR(_regions(number_text="?5l8", number_conf=0.2)),
+        FakeHTR("ilegible"),
+        llm_client=llm,
+        vision=True,
+        cross_check=True,
+    )
+    invoice, trace = agent.run(_page(800, 400))
+
+    assert invoice["invoice_number"] == "058", "sin respaldo no se aplica la correccion"
+    assert invoice["extraction"]["needs_review"] is True
+    retry = _steps(trace, "crop_retry")[0]
+    assert retry["applied"] == {}
+    assert retry["rejected"] == {"invoice_number": "9518"}
+    assert _steps(trace, "cross_check")[-1]["unsupported"] == ["invoice_number"]
+    assert len(llm.calls) == 2, "maximo 1 reintento"
+
+
+def test_crop_retry_with_htr_only_confirms_the_llm_value_without_vision() -> None:
+    llm = CropAwareLLM("9518")
+    agent = InvoiceAgent(
+        FakeOCR(_regions(number_text="?5l8", number_conf=0.2)),
+        FakeHTR("9518"),
+        llm_client=llm,
+        cross_check=True,
+    )
+    invoice, trace = agent.run(_page(800, 400))
+
+    assert len(llm.calls) == 1, "sin vision no se envian recortes al LLM"
+    assert invoice["extraction"]["needs_review"] is False
+    retry = _steps(trace, "crop_retry")[0]
+    assert retry["llm_used"] is False
+    assert retry["htr_texts"] == {"invoice_number": "9518"}
+
+
+def test_crop_retry_failures_never_silence_the_review() -> None:
+    class BrokenHTR(FakeHTR):
+        def recognize(self, image: Any) -> Recognition:
+            raise RuntimeError("motor caido")
+
+    class BrokenCropLLM(CropAwareLLM):
+        def chat(self, messages: Sequence[Mapping[str, Any]], tools: Any = None) -> LLMResponse:
+            if tools is None:
+                raise TimeoutError("sin respuesta")
+            return super().chat(messages, tools)
+
+    agent = InvoiceAgent(
+        FakeOCR(_regions(number_text="?5l8", number_conf=0.2)),
+        BrokenHTR("x"),
+        llm_client=BrokenCropLLM("058"),
+        vision=True,
+        cross_check=True,
+    )
+    invoice, trace = agent.run(_page(800, 400))
+    assert invoice["extraction"]["needs_review"] is True
+    retry = _steps(trace, "crop_retry")[0]
+    assert retry["errors"] == ["htr:invoice_number:RuntimeError", "llm:TimeoutError"]
+
+
+def test_crop_retry_can_be_disabled() -> None:
+    llm = CropAwareLLM("058", {"invoice_number": "9518"})
+    agent = InvoiceAgent(
+        FakeOCR(_regions(number_text="?5l8", number_conf=0.2)),
+        FakeHTR("9518"),
+        llm_client=llm,
+        vision=True,
+        cross_check=True,
+        max_crop_retries=0,
+    )
+    invoice, trace = agent.run(_page(800, 400))
+    assert invoice["extraction"]["needs_review"] is True
+    assert not _steps(trace, "crop_retry")
+    assert len(llm.calls) == 1
+
+
+def test_crop_retry_needs_cross_check_and_defaults_to_one() -> None:
+    from invoice_agent.agent.agent import DEFAULT_MAX_CROP_RETRIES
+
+    assert DEFAULT_MAX_CROP_RETRIES == 1
+    llm = CropAwareLLM("058", {"invoice_number": "9518"})
+    agent = InvoiceAgent(FakeOCR(_regions()), FakeHTR("9518"), llm_client=llm, vision=True)
+    _, trace = agent.run(_page(800, 400))
+    assert not _steps(trace, "crop_retry")
+    assert len(llm.calls) == 1
+
+
+@pytest.mark.parametrize("bad", [-1, 4, True, 1.5, "1"])
+def test_max_crop_retries_is_validated(bad: Any) -> None:
+    with pytest.raises(ValueError, match="max_crop_retries"):
+        InvoiceAgent(FakeOCR([]), FakeHTR("x"), max_crop_retries=bad)
+
+
+# La identidad del documento viaja en el color de fondo de la imagen.
+_SHADES = {255: ("?5l8", "9518"), 200: ("?7l7", "7717")}
+_FIXES = {ocr: real for ocr, real in _SHADES.values()}
+
+
+class _PixelOCR:
+    def detect_and_recognize(self, image: Any) -> list[TextRegion]:
+        ocr_text, _ = _SHADES[image.getpixel((0, 0))[0]]
+        return _regions(number_text=ocr_text, number_conf=0.2)
+
+    def recognize(self, image: Any) -> Recognition:
+        return Recognition("", 0.0, "fake", 1.0)
+
+
+class _PixelHTR:
+    def recognize(self, image: Any) -> Recognition:
+        return Recognition(_SHADES[image.getpixel((0, 0))[0]][1], 0.9, "fake-e01", 1.0)
+
+
+class _StatelessLLM:
+    def chat(self, messages: Sequence[Mapping[str, Any]], tools: Any = None) -> LLMResponse:
+        content = messages[1]["content"]
+        if tools is None:
+            request = json.loads(content[0]["text"])["fields"][0]
+            fixed = _FIXES[request["ocr_text"].split()[-1]]
+            return LLMResponse(content=json.dumps({"invoice_number": fixed}))
+        invoice = {
+            "document_id": json.loads(content[0]["text"])["document_id"],
+            "invoice_number": "000",
+            "issue_date": "2026-11-20",
+            "total": 87.2,
+        }
+        return LLMResponse(tool_calls=(ToolCall("c1", "validate_invoice", {"invoice": invoice}),))
+
+
+def test_crop_retry_is_thread_safe_and_keeps_no_per_invoice_state() -> None:
+    import threading
+
+    agent = InvoiceAgent(
+        _PixelOCR(), _PixelHTR(), llm_client=_StatelessLLM(), vision=True, cross_check=True
+    )
+    before = dict(vars(agent))
+    results: dict[str, tuple[dict[str, Any], int]] = {}
+
+    def work(index: int) -> None:
+        shade = 255 if index % 2 == 0 else 200
+        page = Image.new("RGB", (800, 400), (shade, shade, shade))
+        invoice, _ = agent.run(page, document_id=f"d{index}")
+        results[f"d{index}"] = (invoice, shade)
+
+    threads = [threading.Thread(target=work, args=(i,)) for i in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert len(results) == 8
+    for invoice, shade in results.values():
+        assert invoice["invoice_number"] == _SHADES[shade][1]
+        assert invoice["extraction"]["needs_review"] is False
+    after = vars(agent)
+    assert after.keys() == before.keys()
+    assert all(after[k] is before[k] or after[k] == before[k] for k in before)
+
+
+# --- Helper de recorte ------------------------------------------------------------------------
+
+
+def test_expand_bbox_adds_margin_and_clamps_inside_the_image() -> None:
+    from invoice_agent.agent.crop import expand_bbox
+
+    assert expand_bbox((100, 100, 200, 130), 1000, 1000) == (89, 89, 211, 141)
+    assert expand_bbox((-50, -20, 2000, 900), 640, 480) == (0, 0, 640, 480)
+    x1, y1, x2, y2 = expand_bbox((639.5, 479.5, 700, 500), 640, 480)
+    assert 0 <= x1 < x2 <= 640 and 0 <= y1 < y2 <= 480
+    with pytest.raises(ValueError):
+        expand_bbox((0, 0, float("nan"), 1), 10, 10)
+
+
+def test_locate_field_regions_picks_label_and_value_on_the_same_row() -> None:
+    from invoice_agent.agent.crop import locate_field_regions, plan_field_crop
+
+    regions = _regions(number_text="?5l8")
+    found = locate_field_regions("invoice_number", "058", regions)
+    assert {r.region_id for r in found} == {"r0", "r1"}
+    assert [r.region_id for r in locate_field_regions("total", 87.2, regions)] == ["r3"]
+    dates = locate_field_regions("issue_date", "2026-11-20", regions)
+    assert [r.region_id for r in dates] == ["r2"]
+    blank = [TextRegion("a", (0, 0, 5, 5), "", 0.1, "fake")]
+    assert locate_field_regions("invoice_number", "X", blank) == []
+    assert plan_field_crop("vendor", "x", regions, 800, 400) is None
+    broken = [TextRegion("n", (0, 0, float("nan"), 10), "Invoice No: 9518", 0.9, "fake")]
+    assert locate_field_regions("invoice_number", "9518", broken) == []
+
+
+def test_upscale_crop_enlarges_small_crops_up_to_4x() -> None:
+    from invoice_agent.agent.crop import upscale_crop
+
+    assert upscale_crop(Image.new("RGB", (100, 20)), target_side=1024).size == (400, 80)
+    assert upscale_crop(Image.new("RGB", (512, 40)), target_side=1024).size == (1024, 80)
+    big = Image.new("RGB", (2000, 100))
+    assert upscale_crop(big, target_side=1024) is big

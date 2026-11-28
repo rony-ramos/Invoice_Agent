@@ -74,8 +74,9 @@ PII_WARNING_MD = (
     "> ⚠️ **No subas facturas reales ni documentos con datos personales (PII).** "
     "Demo académica: usa la factura ficticia o documentos inventados. Con el LLM Foundry "
     "activo y la visión habilitada (`LLM_VISION`, activa por defecto) se envían al deployment "
-    "de Azure AI Foundry **tanto el texto reconocido como la imagen de la página**; con "
-    "`LLM_VISION=false` solo se envía el texto."
+    "de Azure AI Foundry **tanto el texto reconocido como la imagen de la página** (y, si hay "
+    "que confirmar un campo clave, un recorte ampliado de esa imagen); con `LLM_VISION=false` "
+    "solo se envía el texto."
 )
 
 
@@ -597,7 +598,10 @@ class WebApp:
             route = "LLM Foundry con herramientas" + (" + visión" if used_vision else "")
         else:
             route = "respaldo determinista"
-        cross_check = next((s for s in trace if s.get("action") == "cross_check"), None)
+        # La ultima verificacion cruzada es la vigente (tras el reintento por recorte, si hubo).
+        checks = [s for s in trace if s.get("action") == "cross_check"]
+        cross_check = checks[-1] if checks else None
+        crop_retry = next((s for s in trace if s.get("action") == "crop_retry"), None)
         if cross_check is None:
             check_md = "no aplica (el respaldo determinista siempre pide revisión)"
         elif cross_check.get("unsupported"):
@@ -608,6 +612,10 @@ class WebApp:
             )
         else:
             check_md = "✅ campos clave respaldados por OCR/TrOCR"
+        if crop_retry is not None:
+            fixed = ", ".join(f"`{name}`" for name in crop_retry.get("applied") or {}) or "ninguno"
+            check_md += f" · reintento por recorte ({len(crop_retry.get('crops') or [])} "
+            check_md += f"recorte(s); corregido: {fixed})"
         rereads = sum(r["motor"] != "ocr" for r in regions)
         needs_review = (invoice.get("extraction") or {}).get("needs_review")
         summary = (

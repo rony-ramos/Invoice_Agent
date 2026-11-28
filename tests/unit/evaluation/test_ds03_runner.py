@@ -394,3 +394,16 @@ def test_missing_split_file_rebuilds_and_checks_digest(
     # El espejo sintetico no es DS-03 real: la huella no coincide y se rechaza.
     assert ds03.main([*base, "--dry-run"]) == 2
     assert "ds03_v1" in capsys.readouterr().err
+
+
+def test_previous_variants_pin_crop_retries_to_zero_and_crop_variant_opts_in() -> None:
+    from invoice_agent.evaluation.ds03 import VARIANTS, Engines, build_extractor
+
+    engines = Engines(ocr=object(), e01=object(), e00=None, llm=object(), policy_threshold=0.75)
+    for name, spec in VARIANTS.items():
+        if spec.direct:
+            continue
+        agent = build_extractor(name, engines)
+        assert agent.max_crop_retries == (1 if name == "vlm_agent_xcheck_crop" else 0)
+    crop = VARIANTS["vlm_agent_xcheck_crop"]
+    assert crop.vision and crop.cross_check and crop.crop_retries == 1

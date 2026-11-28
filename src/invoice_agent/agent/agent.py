@@ -5,13 +5,15 @@ from __future__ import annotations
 import base64
 import io
 import json
+import math
 import re
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import date
 from typing import Any
 
-from invoice_agent.agent.engines import OCREngine, load_document_image
+from invoice_agent.agent.crop import DEFAULT_UPSCALE_SIDE, FieldCrop, plan_field_crop, upscale_crop
+from invoice_agent.agent.engines import OCREngine, TextRegion, load_document_image
 from invoice_agent.agent.llm import LLMClient, LLMResponse, ToolCall, sanitize_for_trace
 from invoice_agent.agent.policy import RoutingPolicy
 from invoice_agent.agent.tools import TOOL_SPECS, AgentToolbox
@@ -68,6 +70,19 @@ _VISION_RULES = (
 )
 DEFAULT_VISION_MAX_SIDE = 1600
 _VISION_JPEG_QUALITY = 85
+
+# Reintento visual focalizado por recorte (solo con cross_check=True).
+DEFAULT_MAX_CROP_RETRIES = 1
+MAX_CROP_RETRIES_LIMIT = 3
+_CROP_RETRY_PROMPT = (
+    "Eres un verificador de campos de facturas. Recibes recortes ampliados de un documento, "
+    "uno por campo, con el valor extraido antes y el texto OCR de esa zona (puede tener "
+    "errores). Lee cada campo SOLO como se ve en su recorte. Responde unicamente con un "
+    'objeto JSON {"<campo>": valor} con los campos indicados: invoice_number como string '
+    "exacto (digito por digito), issue_date como YYYY-MM-DD y total como number sin simbolos "
+    "ni separadores de miles. Si un campo no es legible en su recorte, usa null. No inventes."
+)
+_ISO_DATE_VALUE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 # --- Extraccion determinista (fallback) -------------------------------------------------
 # Monto: etiqueta opcionalmente seguida de "(USD)", ":", codigo ISO o simbolo de moneda.
@@ -228,6 +243,28 @@ def _extract_basic_fields(texts: Sequence[str]) -> dict[str, Any]:
     return fields
 
 
+def _coerce_field_value(name: str, raw: Any) -> Any:
+    """Valor propuesto por el LLM para un campo clave, normalizado; None si no es valido."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    if name == "invoice_number":
+        text = str(raw).strip() if isinstance(raw, (str, int)) else ""
+        return text if 0 < len(text) <= 64 else None
+    if name == "issue_date":
+        if not isinstance(raw, str) or not _ISO_DATE_VALUE_RE.match(raw.strip()):
+            return None
+        try:
+            return date.fromisoformat(raw.strip()).isoformat()
+        except ValueError:
+            return None
+    if name == "total":
+        value = _parse_amount(raw) if isinstance(raw, str) else raw
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            number = float(value)
+            return number if math.isfinite(number) else None
+    return None
+
+
 def _extract_json_dict(content: str | None) -> dict[str, Any] | None:
     if not content or not isinstance(content, str):
         return None
@@ -275,6 +312,7 @@ class InvoiceAgent:
         vision_max_side: int = DEFAULT_VISION_MAX_SIDE,
         cross_check: bool = False,
         fiscal_profile: str = DEFAULT_FISCAL_PROFILE,
+        max_crop_retries: int = DEFAULT_MAX_CROP_RETRIES,
     ) -> None:
         """Crea el agente.
 
@@ -285,11 +323,26 @@ class InvoiceAgent:
           para reproducir las evaluaciones previas (M3).
         - `fiscal_profile` (`GEN` | `PE` | `AR`) agrega las reglas fiscales por pais de
           `validate.py` a la herramienta `validate_invoice` y a la validacion final.
+        - `max_crop_retries` (por defecto 1; 0 lo desactiva): si la verificacion cruzada deja
+          campos clave sin respaldo, recorta la region de cada campo con margen y la relee
+          con el HTR (y, con `vision=True`, la envia ampliada al LLM en una sola llamada)
+          para confirmarlo o corregirlo. Solo actua con `cross_check=True`.
+
+        El agente no guarda estado de ninguna factura: `run()` se puede llamar en paralelo
+        desde varios hilos sobre la misma instancia.
         """
         if max_steps < 1:
             raise ValueError("max_steps debe ser >= 1")
         if isinstance(vision_max_side, bool) or vision_max_side < 256:
             raise ValueError("vision_max_side debe ser un entero >= 256")
+        if (
+            isinstance(max_crop_retries, bool)
+            or not isinstance(max_crop_retries, int)
+            or not 0 <= max_crop_retries <= MAX_CROP_RETRIES_LIMIT
+        ):
+            raise ValueError(
+                f"max_crop_retries debe ser un entero entre 0 y {MAX_CROP_RETRIES_LIMIT}"
+            )
         self.ocr_engine = ocr_engine
         self.htr_e01_engine = htr_e01_engine
         self.htr_base_engine = htr_base_engine
@@ -300,9 +353,10 @@ class InvoiceAgent:
         self.vision_max_side = int(vision_max_side)
         self.cross_check = bool(cross_check)
         self.fiscal_profile = normalize_fiscal_profile(fiscal_profile)
+        self.max_crop_retries = max_crop_retries
 
-    def _encode_page(self, image: Any) -> tuple[str, dict[str, Any]]:
-        """Data URI JPEG de la pagina reducida a `vision_max_side` (sin guardar en disco)."""
+    def _encode_jpeg(self, image: Any) -> tuple[str, dict[str, Any]]:
+        """Data URI JPEG reducido a `vision_max_side` (en memoria, sin guardar en disco)."""
         page = image.convert("RGB")
         if max(page.width, page.height) > self.vision_max_side:
             page = page.copy()
@@ -313,6 +367,161 @@ class InvoiceAgent:
         meta = {"width": page.width, "height": page.height, "jpeg_bytes": len(raw)}
         return "data:image/jpeg;base64," + base64.b64encode(raw).decode("ascii"), meta
 
+    def _encode_page(self, image: Any) -> tuple[str, dict[str, Any]]:
+        """Data URI JPEG de la pagina reducida a `vision_max_side`."""
+        return self._encode_jpeg(image)
+
+    def _cross_check_step(
+        self,
+        invoice: dict[str, Any],
+        evidence: Sequence[str],
+        *,
+        step: int,
+        trace: list[dict[str, Any]],
+        attempt: int = 0,
+    ) -> dict[str, Any]:
+        from invoice_agent.agent.crosscheck import cross_check_invoice
+
+        report = cross_check_invoice(invoice, evidence)
+        if report["unsupported"]:
+            invoice.setdefault("extraction", {})["needs_review"] = True
+        entry: dict[str, Any] = {"step": step, "action": "cross_check", **report}
+        if attempt:
+            entry["after_crop_retry"] = attempt
+        entry["needs_review"] = bool((invoice.get("extraction") or {}).get("needs_review"))
+        trace.append(sanitize_for_trace(entry))
+        return report
+
+    def _ask_llm_about_crops(
+        self, invoice: Mapping[str, Any], plans: Sequence[FieldCrop], image: Any
+    ) -> dict[str, Any]:
+        """Una sola llamada al LLM con todos los recortes ampliados; devuelve sus lecturas."""
+        if self.llm_client is None:
+            return {}
+        request = {
+            "fields": [
+                {
+                    "field": plan.field,
+                    "crop": index + 1,
+                    "current_value": invoice.get(plan.field),
+                    "ocr_text": " ".join(plan.texts),
+                }
+                for index, plan in enumerate(plans)
+            ]
+        }
+        content: list[dict[str, Any]] = [
+            {"type": "text", "text": json.dumps(request, ensure_ascii=False)}
+        ]
+        for index, plan in enumerate(plans):
+            data_uri, _ = self._encode_jpeg(
+                upscale_crop(
+                    image.crop(plan.bbox),
+                    target_side=min(DEFAULT_UPSCALE_SIDE, self.vision_max_side),
+                )
+            )
+            content.append({"type": "text", "text": f"Recorte {index + 1}: {plan.field}"})
+            content.append({"type": "image_url", "image_url": {"url": data_uri, "detail": "high"}})
+        response = self.llm_client.chat(
+            [
+                {"role": "system", "content": _CROP_RETRY_PROMPT},
+                {"role": "user", "content": content},
+            ],
+            tools=None,
+        )
+        parsed = _extract_json_dict(response.content) or {}
+        return {plan.field: parsed.get(plan.field) for plan in plans if plan.field in parsed}
+
+    def _crop_retry(
+        self,
+        invoice: dict[str, Any],
+        fields: Sequence[str],
+        *,
+        image: Any,
+        regions: Sequence[TextRegion],
+        evidence: Sequence[str],
+        step: int,
+        attempt: int,
+        trace: list[dict[str, Any]],
+    ) -> tuple[dict[str, Any], list[str]] | None:
+        """Reintento focalizado: devuelve `(factura_corregida, textos_htr)` o None si no aplica.
+
+        Una correccion del LLM solo se aplica si el nuevo valor queda respaldado por la
+        evidencia OCR/TrOCR (incluida la relectura HTR del recorte); si no, se conserva el
+        valor original y la factura sigue en revision.
+        """
+        from invoice_agent.agent.crosscheck import cross_check_invoice
+
+        plans = [
+            plan
+            for name in fields
+            if (
+                plan := plan_field_crop(name, invoice.get(name), regions, image.width, image.height)
+            )
+            is not None
+        ]
+        event: dict[str, Any] = {
+            "step": step,
+            "action": "crop_retry",
+            "attempt": attempt,
+            "fields": list(fields),
+            "crops": [
+                {"field": p.field, "bbox": list(p.bbox), "region_ids": list(p.region_ids)}
+                for p in plans
+            ],
+        }
+        if not plans:
+            trace.append(sanitize_for_trace({**event, "skipped": "no_region_found"}))
+            return None
+
+        errors: list[str] = []
+        htr_texts: dict[str, str] = {}
+        if self.htr_e01_engine is not None:
+            for plan in plans:
+                try:
+                    htr_texts[plan.field] = self.htr_e01_engine.recognize(
+                        image.crop(plan.bbox)
+                    ).text
+                except Exception as exc:  # un motor roto no debe tumbar la factura
+                    errors.append(f"htr:{plan.field}:{type(exc).__name__}")
+
+        proposals: dict[str, Any] = {}
+        llm_used = bool(self.vision and self.llm_client is not None)
+        if llm_used:
+            try:
+                proposals = self._ask_llm_about_crops(invoice, plans, image)
+            except Exception as exc:
+                errors.append(f"llm:{type(exc).__name__}")
+
+        new_evidence = [*evidence, *htr_texts.values()]
+        updated = dict(invoice)
+        applied: dict[str, Any] = {}
+        rejected: dict[str, Any] = {}
+        for name, raw in proposals.items():
+            value = _coerce_field_value(name, raw)
+            if value is None or value == invoice.get(name):
+                continue
+            check = cross_check_invoice({name: value}, new_evidence, fields=(name,))
+            if check["all_supported"]:
+                updated[name] = value
+                applied[name] = value
+            else:
+                rejected[name] = value
+
+        trace.append(
+            sanitize_for_trace(
+                {
+                    **event,
+                    "htr_texts": htr_texts,
+                    "llm_used": llm_used,
+                    "proposals": proposals,
+                    "applied": applied,
+                    "rejected": rejected,
+                    "errors": errors,
+                }
+            )
+        )
+        return updated, list(htr_texts.values())
+
     def _finalize_llm_invoice(
         self,
         invoice: dict[str, Any],
@@ -320,29 +529,43 @@ class InvoiceAgent:
         evidence_texts: Sequence[str],
         step: int,
         trace: list[dict[str, Any]],
+        image: Any = None,
+        regions: Sequence[TextRegion] = (),
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        """Valida y, si procede, exige respaldo OCR para los campos clave."""
+        """Valida, exige respaldo OCR para los campos clave y, si falta, reintenta por recorte.
+
+        Tras cada reintento se vuelven a ejecutar `apply_validation` y `cross_check_invoice`;
+        si persiste la discrepancia o falla la validacion, la factura queda `needs_review`.
+        """
         final_invoice, _ = apply_validation(invoice, fiscal_profile=self.fiscal_profile)
         if not self.cross_check:
             return final_invoice, trace
 
-        from invoice_agent.agent.crosscheck import cross_check_invoice
-
-        report = cross_check_invoice(final_invoice, evidence_texts)
-        if report["unsupported"]:
-            final_invoice.setdefault("extraction", {})["needs_review"] = True
-        trace.append(
-            sanitize_for_trace(
-                {
-                    "step": step,
-                    "action": "cross_check",
-                    **report,
-                    "needs_review": bool(
-                        (final_invoice.get("extraction") or {}).get("needs_review")
-                    ),
-                }
+        evidence = list(evidence_texts)
+        report = self._cross_check_step(final_invoice, evidence, step=step, trace=trace)
+        attempt = 0
+        while report["unsupported"] and image is not None and attempt < self.max_crop_retries:
+            if self.htr_e01_engine is None and not (self.vision and self.llm_client):
+                break
+            attempt += 1
+            retried = self._crop_retry(
+                final_invoice,
+                report["unsupported"],
+                image=image,
+                regions=regions,
+                evidence=evidence,
+                step=step,
+                attempt=attempt,
+                trace=trace,
             )
-        )
+            if retried is None:
+                break
+            candidate, htr_texts = retried
+            evidence.extend(htr_texts)
+            final_invoice, _ = apply_validation(candidate, fiscal_profile=self.fiscal_profile)
+            report = self._cross_check_step(
+                final_invoice, evidence, step=step, trace=trace, attempt=attempt
+            )
         return final_invoice, trace
 
     def _run_deterministic_fallback(
@@ -553,6 +776,8 @@ class InvoiceAgent:
                                     evidence_texts=evidence(),
                                     step=step,
                                     trace=trace,
+                                    image=loaded_image,
+                                    regions=toolbox.current_regions,
                                 )
                         validation_failures += 1
                         if validation_failures > 1:
@@ -584,6 +809,8 @@ class InvoiceAgent:
                         evidence_texts=evidence(),
                         step=step,
                         trace=trace,
+                        image=loaded_image,
+                        regions=toolbox.current_regions,
                     )
 
                 validation_failures += 1
@@ -624,4 +851,4 @@ class InvoiceAgent:
         )
 
 
-__all__ = ["InvoiceAgent", "ToolCall"]
+__all__ = ["DEFAULT_MAX_CROP_RETRIES", "InvoiceAgent", "ToolCall"]

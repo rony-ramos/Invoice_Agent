@@ -615,6 +615,12 @@ def test_tab1_text_only_mode_and_cross_check_flags_unsupported_number() -> None:
     assert res.invoice["extraction"]["needs_review"] is True
     assert res.cross_check["unsupported"] == ["invoice_number"]
     assert "sin respaldo OCR/TrOCR: `invoice_number`" in res.summary_md
+    # Reintento por recorte (solo HTR en modo texto): no hay respaldo y se mantiene la revision.
+    assert res.cross_check.get("after_crop_retry") == 1, "se muestra la verificacion vigente"
+    retry = next(step for step in res.trace if step["action"] == "crop_retry")
+    assert retry["llm_used"] is False and retry["applied"] == {}
+    assert "reintento por recorte (1 recorte(s); corregido: ninguno)" in res.summary_md
+    assert llm.turns == 2, "sin vision no hay llamada extra al LLM"
 
 
 @pytest.mark.parametrize(
@@ -707,6 +713,7 @@ def test_pii_warning_discloses_that_image_and_text_are_sent() -> None:
     assert "texto reconocido" in PII_WARNING_MD
     assert "imagen de la página" in PII_WARNING_MD
     assert "LLM_VISION=false" in PII_WARNING_MD
+    assert "recorte ampliado" in PII_WARNING_MD
 
 
 def test_draw_regions_colors_boxes_by_engine_without_mutating_input() -> None:

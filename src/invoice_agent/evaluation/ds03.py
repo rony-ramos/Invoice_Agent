@@ -77,6 +77,8 @@ class VariantSpec:
     cross_check: bool = False
     direct: bool = False
     description: str = ""
+    # Reintentos por recorte del agente; 0 en las variantes previas para reproducirlas.
+    crop_retries: int = 0
 
 
 VARIANTS: dict[str, VariantSpec] = {
@@ -86,6 +88,13 @@ VARIANTS: dict[str, VariantSpec] = {
     "vlm_agent": VariantSpec(True, vision=True, description="agente LLM + imagen de la pagina"),
     "vlm_agent_xcheck": VariantSpec(
         True, vision=True, cross_check=True, description="vlm_agent + verificacion cruzada"
+    ),
+    "vlm_agent_xcheck_crop": VariantSpec(
+        True,
+        vision=True,
+        cross_check=True,
+        crop_retries=1,
+        description="vlm_agent_xcheck + 1 reintento visual por recorte",
     ),
     "vlm_direct": VariantSpec(
         True, vision=True, direct=True, description="una llamada VLM con la imagen, sin OCR"
@@ -521,6 +530,7 @@ def build_extractor(name: str, engines: Engines) -> Any:
         policy=RoutingPolicy(confidence_threshold=engines.policy_threshold),
         vision=spec.vision,
         cross_check=spec.cross_check,
+        max_crop_retries=spec.crop_retries,
     )
 
 
@@ -547,7 +557,10 @@ def _trace_summary(trace: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         elif action == "tool:read_handwritten":
             info["htr_rereads"] += len((step.get("result") or {}).get("results", []))
         elif action == "cross_check":
+            # La ultima verificacion es la vigente (tras el reintento por recorte, si hubo).
             info["unsupported_fields"] = list(step.get("unsupported") or [])
+        elif action == "crop_retry":
+            info["crop_retries"] = int(info.get("crop_retries") or 0) + 1
     return info
 
 
