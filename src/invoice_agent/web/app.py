@@ -19,6 +19,7 @@ y FastAPI se importan solo en `build_demo` / `create_asgi_app`.
 from __future__ import annotations
 
 import copy
+import gc
 import json
 import logging
 import os
@@ -355,12 +356,19 @@ class _LazySlot:
                 self._loaded = True
         return self._value
 
+    def clear(self) -> None:
+        """Libera la referencia en memoria para poder recargar el slot mas tarde."""
+        with self._lock:
+            self._value = None
+            self._loaded = False
+
 
 class EngineRegistry:
     """Crea los motores al primer uso (thread-safe), cada uno en su propio slot perezoso.
 
     E01 y E02 solo se crean si se eligen (Pestana 1) o se comparan (Pestana 2); E00 solo en la
-    Pestana 2.
+    Pestana 2. Mantiene como maximo `max_loaded_htr` modelos TrOCR residentes en RAM para
+    evitar picos OOM en contenedores de 8 GiB.
     """
 
     def __init__(
@@ -370,12 +378,18 @@ class EngineRegistry:
         ocr_factory: Callable[[WebAppConfig], Any] | None = None,
         trocr_factory: Callable[[str, str | None], Any] | None = None,
         llm_factory: Callable[[WebAppConfig], Any] | None = None,
+        max_loaded_htr: int = 2,
     ) -> None:
+        if max_loaded_htr < 1:
+            raise ValueError("max_loaded_htr debe ser >= 1")
         self.config = config
+        self._max_loaded_htr = max_loaded_htr
         ocr_factory = ocr_factory or _default_ocr_factory
         trocr_factory = trocr_factory or _default_trocr_factory
         llm_factory = llm_factory or _default_llm_factory
         self.llm_error: str | None = None
+        self._htr_lock = threading.Lock()
+        self._htr_lru: list[str] = []
 
         def make_llm() -> Any:
             try:
@@ -401,26 +415,47 @@ class EngineRegistry:
                 trocr_factory(config.e00_model_id, config.e00_revision), "TrOCR-E00"
             )
         )
+        self._htr_slots: dict[str, _LazySlot] = {
+            "e00": self._e00,
+            "e01": self._e01,
+            "e02": self._e02,
+        }
         self._llm = _LazySlot(make_llm)
 
     def ocr(self) -> Any:
         return self._ocr.get()
 
     def e01(self) -> Any:
-        return self._e01.get()
+        return self.htr("e01")
 
     def e02(self) -> Any:
-        return self._e02.get()
+        return self.htr("e02")
 
     def e00(self) -> Any:
-        return self._e00.get()
+        return self.htr("e00")
 
     def htr(self, model: str) -> Any:
-        """Motor HTR por nombre (`e00`, `e01` o `e02`); crea solo ese."""
-        slots = {"e00": self._e00, "e01": self._e01, "e02": self._e02}
-        if model not in slots:
+        """Motor HTR por nombre (`e00`, `e01` o `e02`); crea solo ese y acota los residentes."""
+        if model not in self._htr_slots:
             raise ValueError(f"modelo HTR desconocido: {model!r}")
-        return slots[model].get()
+        with self._htr_lock:
+            slot = self._htr_slots[model]
+            if slot.loaded:
+                if model in self._htr_lru:
+                    self._htr_lru.remove(model)
+                self._htr_lru.append(model)
+                return slot.get()
+            if len(self._htr_lru) >= self._max_loaded_htr:
+                victim = next(
+                    (name for name in self._htr_lru if name != self.config.default_htr_model),
+                    self._htr_lru[0],
+                )
+                self._htr_lru.remove(victim)
+                self._htr_slots[victim].clear()
+                gc.collect()
+            engine = slot.get()
+            self._htr_lru.append(model)
+            return engine
 
     def llm(self) -> Any:
         return self._llm.get()

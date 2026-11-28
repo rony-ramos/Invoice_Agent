@@ -535,6 +535,27 @@ def test_engine_registry_is_thread_safe() -> None:
     assert len({id(r) for r in results}) == 1
 
 
+def test_engine_registry_caps_loaded_htr_models_to_two() -> None:
+    factories = Factories()
+    webapp = _webapp(factories)
+
+    webapp.compare_htr(Image.new("RGB", (200, 40), "white"))
+    status_after_tab2 = webapp.registry.status()
+    loaded = [name for name in ("e00", "e01", "e02") if status_after_tab2[name]]
+    assert len(loaded) == 2
+    assert status_after_tab2 == {"ocr": False, "e00": False, "e01": True, "e02": True, "llm": False}
+
+    # Al cargar e00 de nuevo se desaloja e01 y se conserva el modelo por defecto (e02).
+    webapp.registry.e00()
+    assert webapp.registry.status() == {
+        "ocr": False,
+        "e00": True,
+        "e01": False,
+        "e02": True,
+        "llm": False,
+    }
+
+
 def test_registry_rejects_trocr_with_remote_code() -> None:
     class Unsafe(FakeHTR):
         trust_remote_code = True
