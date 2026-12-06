@@ -198,4 +198,4 @@ Invoice_Agent/
 
 - **Código fuente, infraestructura y documentación:** licencia **[MIT](LICENSE)**.
 - **Modelos y datasets derivados (`TrOCR-E02`, `prxhh/invoice-agent-diffusion-v1`):** uso estrictamente **académico / no comercial** heredado de IAM-OnDB y DiffusionPen.
-- **Autores (Equipo 03 — USIL CS, Agentes Inteligentes 2026-2):** Jose Alberto Cordova Fernandez, Paolo Alessandro Badoino Caballero, Rony Raul Ramos Arevalo y Tommy Scott Garay Meza.
+- **Autor:** Rony Raul Ramos Arevalo ([GitHub](https://github.com/rony-ramos)).
