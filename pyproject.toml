@@ -124,6 +124,8 @@ where = ["src"]
 line-length = 100
 target-version = "py311"
 src = ["src", "tests"]
+# Notebooks de experimentacion Colab (06-11) conservados fieles a su ejecucion.
+extend-exclude = ["notebooks/0[6-9]_*.ipynb", "notebooks/1[0-1]_*.ipynb"]
 
 [tool.ruff.lint]
 # E/W: estilo pycodestyle, F: errores pyflakes, I: orden de imports,
