@@ -1350,18 +1350,33 @@ def build_demo(webapp: WebApp) -> Any:
     return demo
 
 
-def create_fastapi_app(webapp: WebApp, demo: Any | None = None) -> Any:
+def create_fastapi_app(
+    webapp: WebApp,
+    demo: Any | None = None,
+    *,
+    turnstile_secret: str | None = None,
+    turnstile_http_post: Callable[[str, Mapping[str, str], float], bytes] | None = None,
+) -> Any:
     """FastAPI con `GET /healthz` registrado ANTES de montar Gradio en `/`."""
     import inspect
 
     import gradio as gr
     from fastapi import FastAPI
 
+    from invoice_agent.web.turnstile import install_turnstile_gate
+
     app = FastAPI(title="Invoice Agent Web", docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
+
+    install_turnstile_gate(
+        app,
+        webapp.config,
+        secret=turnstile_secret,
+        http_post=turnstile_http_post,
+    )
 
     demo = demo if demo is not None else build_demo(webapp)
     supported = inspect.signature(gr.mount_gradio_app).parameters
