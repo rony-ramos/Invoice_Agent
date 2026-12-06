@@ -4,6 +4,8 @@ Agente inteligente para procesar **facturas impresas y manuscritas en español**
 
 > **En una línea:** en lugar de enviar todo ciegamente a un VLM, una política determinista de umbral decide qué regiones necesitan HTR, `TrOCR-E02` baja el **CER manuscrito sintético de `0.2846` a `0.0033`** sin olvido catastrófico en español real, y la verificación cruzada logra **`0` errores silenciosos** con **`100 %` de precisión al auto-aceptar** en el benchmark comparativo (`n=24`).
 
+> **Demo en vivo:** [https://ca-invoice-agent-web-dev.calmrock-a2652613.northcentralus.azurecontainerapps.io](https://ca-invoice-agent-web-dev.calmrock-a2652613.northcentralus.azurecontainerapps.io) — protegida con **Cloudflare Turnstile** y límite de peticiones por IP en modo solo lectura *(demo académica sin PII; en CPU con `minReplicas: 0`, el arranque inicial o la primera factura toma ~30–50 s)*.
+
 ---
 
 ## Aspectos destacados
@@ -11,7 +13,7 @@ Agente inteligente para procesar **facturas impresas y manuscritas en español**
 - **Ruteo eficiente línea vs. documento (`18×` más rápido):** la política determinista (`confianza RapidOCR < 0.75` o vacío → `TrOCR`) replica **`60/60`** decisiones del agente LLM a nivel de línea con **`1/18` de latencia** (`734 ms` vs `12,941 ms`), reservando el VLM exclusivamente para estructuración global y resolución de discrepancias visuales.
 - **Dataset propio (`5,000` facturas / `214,152` recortes) + Fine-Tuning continuado (`TrOCR-E02`):** entrenado desde `E01` con `6,000` recortes degradados de `Diffusion v1` + `3,800` líneas de *replay* de `CATMuS-es`; bajó el CER en dominio de facturas de **`0.2846 → 0.0033`** (`988/1,000` líneas exactas) manteniendo e incluso mejorando el español real (`CATMuS-es test`: `0.1167 → 0.1113`).
 - **Cero errores silenciosos en benchmark comparativo (`n=24`):** frente a un pipeline VLM alternativo sin HTR (`gemini-3.1-flash-lite`), nuestro agente (`vision + crosscheck + reintento por recorte`) logró **`58.3 %` (`14/24`)** estricto en los 3 campos clave (`91.7 %` en `total`, `95.8 %` en `subtotal`, `100 %` en `tax`), **`0` errores silenciosos** y **`100 %` (`4/4`) precisión de auto-aceptación** (vs. `0/24` estricto y `1` error silencioso del baseline alternativo).
-- **Ingeniería lista para producción:** **`701` tests unitarios 100 % offline**, análisis estático y de seguridad con `ruff` (reglas `S`), caché LRU limitada a **2 modelos `TrOCR` en RAM** (evita OOM en contenedores CPU de `8 GiB`), control preventivo de nitidez por Laplaciana 3×3 (sin OpenCV) y plataforma Azure declarativa en **Bicep** sin claves compartidas ni SAS.
+- **Ingeniería lista para producción:** **`708` tests unitarios 100 % offline**, análisis estático y de seguridad con `ruff` (reglas `S`), puerta anti-bot con **Cloudflare Turnstile** + *rate limit* por IP (`turnstile.py`), caché LRU limitada a **2 modelos `TrOCR` en RAM** (evita OOM en contenedores CPU de `8 GiB`), control preventivo de nitidez por Laplaciana 3×3 (sin OpenCV) y plataforma Azure declarativa en **Bicep** sin claves compartidas ni SAS.
 
 ---
 
@@ -23,7 +25,7 @@ Agente inteligente para procesar **facturas impresas y manuscritas en español**
 
 ```mermaid
 flowchart LR
-    U["Usuario autenticado (Entra ID Easy Auth)"] --> Q["Filtro preventivo de nitidez (Laplaciana 3x3 sin OpenCV)"]
+    U["Visitante verificado (Cloudflare Turnstile + Rate Limit)"] --> Q["Filtro preventivo de nitidez (Laplaciana 3x3 sin OpenCV)"]
     Q --> OCR["RapidOCR (texto impreso + bounding boxes)"]
     OCR --> P{"Confianza < 0.75 o vacio?"}
     P -- "No" --> AG["InvoiceAgent (Foundry gpt-5-mini + vision=True)"]
@@ -48,7 +50,7 @@ flowchart LR
    - Perfiles fiscales seleccionables: `GEN` (por defecto), `PE` (RUC de 11 dígitos con prefijos `10`/`15`/`17`/`20`, verificación módulo 11 SUNAT y monedas `PEN`/`USD`) y `AR` (CUIT y monedas `ARS`/`USD`).
 3. **Gestión de memoria e infraestructura segura (`infra/bicep/`, `web/`):**
    - **Prevención de OOM en CPU:** `EngineRegistry` carga motores bajo demanda (*lazy*), con bloqueo por hilo (`threading.Lock`) y límite LRU de **máximo 2 modelos `TrOCR` residentes** en RAM (protegiendo `E02` por defecto) dentro de contenedores de `4.0 vCPU / 8.0 GiB` con `minReplicas: 0` (costo `$0` en reposo).
-   - **Zero-Secrets & Zero-Shared-Key:** identidad administrada `UserAssigned` (`id-invoice-agent-web-dev`) con privilegio mínimo (`AcrPull` sobre ACR + `Storage Blob Data Contributor` **únicamente** en el contenedor `annotations/`), Storage Account con firewall `defaultAction: Deny` conectado por **Service Endpoint `Microsoft.Storage`**, `allowSharedKeyAccess: false`, `allowBlobPublicAccess: false` y **Entra ID Easy Auth** (*single-tenant*) en la capa HTTP.
+   - **Zero-Secrets & Zero-Shared-Key:** identidad administrada `UserAssigned` (`id-invoice-agent-web-dev`) con privilegio mínimo (`AcrPull` sobre ACR + `Storage Blob Data Contributor` **únicamente** en el contenedor `annotations/`), Storage Account con firewall `defaultAction: Deny` conectado por **Service Endpoint `Microsoft.Storage`**, `allowSharedKeyAccess: false`, `allowBlobPublicAccess: false`; y en la demo web pública, puerta **Cloudflare Turnstile** (*siteverify* HMAC-SHA256 *fail-closed*, middleware ASGI puro compatible con SSE de Gradio) + límite por IP + escritura a Blob desactivada (con **Entra ID Easy Auth** listo para despliegues internos).
    - **Anti-tampering:** siempre `trust_remote_code=False`, `share=False` y sanitización de errores en clientes LLM para no filtrar credenciales en trazas.
 
 ---
@@ -126,7 +128,7 @@ La base actual procesa facturas de forma síncrona por HTTP (`~50 s/doc` en CPU 
 
 ## 5. Ejecución Local, Pruebas e Infraestructura
 
-### Preparación y pruebas locales (`701` tests 100 % offline)
+### Preparación y pruebas locales (`708` tests 100 % offline)
 
 Requisitos: **Python 3.11 o 3.12** (recomendado `3.12`, ver [`.python-version`](.python-version)) y Git.
 
@@ -179,14 +181,14 @@ Ver guía completa de despliegue por etapas (`deploymentStage` 1 → 3) y operac
 Invoice_Agent/
 ├── src/invoice_agent/
 │   ├── agent/            Núcleo del agente: OCR/HTR, política 0.75, Foundry LLM, crosscheck, crop retry, validación
-│   ├── web/              Aplicación Gradio + FastAPI (/healthz, selfcheck, plantillas curadas, subida a Blob annotations/)
+│   ├── web/              Aplicación Gradio + FastAPI (/healthz, selfcheck, Turnstile + rate limit, plantillas curadas)
 │   ├── evaluation/       Métricas CER/WER (bootstrap IC 95 %) y evaluador reproducible de DS-03
 │   └── ingestion/        Pipeline seguro de ingesta de datasets a Azure Blob (Managed Identity + SHA-256)
 ├── notebooks/            Notebooks reproducibles en Colab (01–04 serie base CATMuS/E01; 06–11 Diffusion v1 y TrOCR-E02)
 ├── infra/bicep/          IaC modular (VNet Service Endpoint, Storage Deny, Key Vault RBAC, ACR Basic, ACA Job)
 ├── data/                 Catálogo de fuentes (`datasets.yaml`), esquemas JSON (`invoice.json`) y documentación de pipelines
 ├── evaluation/           Resultados verificados y particiones fijas (`catmus_es_v1.json`, `ds03_v1.json`)
-├── tests/                701 pruebas unitarias e integración offline (agent, evaluation, ingestion, infra, web)
+├── tests/                708 pruebas unitarias e integración offline (agent, evaluation, ingestion, infra, web)
 ├── docs/                 Arquitectura en la nube, datasets, desarrollo y operaciones
 ├── Dockerfile            Imagen del job de ingesta (lock con hashes en `requirements/ingestion.lock.txt`)
 └── Dockerfile.web        Imagen de la app web CPU-only (FastAPI + Gradio + PyTorch CPU)
